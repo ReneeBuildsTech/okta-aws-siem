@@ -60,3 +60,18 @@
 | Distributed State Integrity | Multi-user isolation and state preservation handled natively via concurrent DynamoDB locks, completely eliminating state file corruption and overwrite race conditions. |
 | Active Failure Signaling | Dead-man switch alerting rules analyze log group silence; a 15-minute gap in poller event synchronization fires real-time administrative paging notifications via Amazon SNS. |
 
+### Regulatory Framework Alignment
+
+This operational architecture maps directly to the regulatory mandates of NIST SP 800-53 r5, PCI DSS v4.0, and SOC 2 Trust Services Criteria.
+
+| Framework | Control / Requirement | Engineering Implementation Mapping |
+| :--- | :--- | :--- |
+| **NIST SP 800-53 r5** | **AU-2 (Event Logging)** | Statefully pulls continuous event streams from the Okta API via the `systemd` daemon engine. |
+| | **AU-9 (Protection of Audit Info)** | Immutably commits logs to root-owned `journald` before streaming off-host to a versioned, private S3 data lake. |
+| | **IA-5 (Authenticator Management)** | Mitigates static credential risks via EC2 Instance Profiles (IMDSv2) and runtime AWS Secrets Manager calls. |
+| | **AC-6 (Least Privilege)** | Limits IAM execution profiles strictly to target resource ARNs with wildcard patterns explicitly denied. |
+| **PCI DSS v4.0** | **Requirement 10.2.1** | Audits all access control vectors by parsing and streaming Okta authentication failures to CloudWatch. |
+| | **Requirement 10.2.4** | Provides instant operational visibility into log stores using analytical Amazon Athena threat hunting models. |
+| | **Requirement 10.5.1** | Secures log archive integrity against tampering via forced server-side encryption (SSE-S3 AES256). |
+| **SOC 2 (TSC)** | **CC6.1 (Access Control)** | Detects malicious edge network activity via pre-staged Athena Brute Force and Impossible Travel queries. |
+| | **CC6.3 (Configuration Management)** | Eradicates drift and enforces baseline hardening via declarative Terraform modules and idempotent Ansible roles. |
