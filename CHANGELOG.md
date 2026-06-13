@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- Regulatory Framework Alignment matrix to main README mapping architecture to NIST SP 800-53 r5, PCI DSS v4.0, and SOC 2 TSC.
+
 ## [1.0.0] - 2026-06-13
 
 ### Added
