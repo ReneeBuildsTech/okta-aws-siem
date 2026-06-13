@@ -1,0 +1,117 @@
+---
+# ── 1. Directory structure ────────────────────────────────────────────────────
+- name: Create application directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ poller_user }}"
+    group: "{{ poller_user }}"
+    mode: "0750"
+  loop:
+    - "{{ app_dir }}"
+    - "{{ scripts_dir }}"
+    - "{{ log_dir }}"
+
+# ── 2. CloudWatch Agent ───────────────────────────────────────────────────────
+- name: Check if CloudWatch Agent is installed
+  ansible.builtin.command: rpm -q amazon-cloudwatch-agent
+  register: cwa_installed
+  changed_when: false
+  failed_when: false
+
+- name: Download CloudWatch Agent RPM
+  ansible.builtin.get_url:
+    url: "{{ cwa_rpm_url }}"
+    dest: "{{ cwa_rpm_dest }}"
+    mode: "0644"
+  when: cwa_installed.rc != 0
+
+- name: Install CloudWatch Agent RPM
+  ansible.builtin.command: rpm -Uvh {{ cwa_rpm_dest }}
+  when: cwa_installed.rc != 0
+
+# ── 3. CloudWatch Agent config ────────────────────────────────────────────────
+- name: Write CloudWatch Agent config to temp location
+  ansible.builtin.template:
+    src: amazon-cloudwatch-agent.json.j2
+    dest: /tmp/amazon-cloudwatch-agent-ansible.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Check if CloudWatch Agent config differs
+  ansible.builtin.command: >
+    diff /tmp/amazon-cloudwatch-agent-ansible.json
+    /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.d/file_amazon-cloudwatch-agent-ansible.json
+  register: cwa_diff
+  changed_when: false
+  failed_when: false
+
+- name: Apply CloudWatch Agent config if changed
+  ansible.builtin.command: >
+    /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+    -a fetch-config -m ec2
+    -c file:/tmp/amazon-cloudwatch-agent-ansible.json
+    -s
+  when: cwa_diff.rc != 0
+  notify: restart cloudwatch-agent
+
+- name: Enable and start CloudWatch Agent
+  ansible.builtin.systemd:
+    name: amazon-cloudwatch-agent
+    enabled: true
+    state: started
+
+# ── 4. Python venv ────────────────────────────────────────────────────────────
+- name: Create Python venv
+  ansible.builtin.command: python3 -m venv {{ venv_dir }}
+  args:
+    creates: "{{ venv_dir }}/bin/python"
+  become_user: "{{ poller_user }}"
+
+- name: Upgrade pip
+  ansible.builtin.pip:
+    name: pip
+    state: latest
+    virtualenv: "{{ venv_dir }}"
+  become_user: "{{ poller_user }}"
+
+- name: Install Python dependencies
+  ansible.builtin.pip:
+    name: "{{ python_packages }}"
+    state: present
+    virtualenv: "{{ venv_dir }}"
+  become_user: "{{ poller_user }}"
+
+# ── 5. Deploy poller.py ───────────────────────────────────────────────────────
+- name: Deploy poller.py
+  ansible.builtin.copy:
+    src: poller.py
+    dest: "{{ scripts_dir }}/poller.py"
+    owner: "{{ poller_user }}"
+    group: "{{ poller_user }}"
+    mode: "0750"
+  notify: restart okta-poller
+
+# ── 6. systemd service ────────────────────────────────────────────────────────
+- name: Install okta-poller systemd service
+  ansible.builtin.template:
+    src: okta-poller.service.j2
+    dest: /etc/systemd/system/okta-poller.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart okta-poller
+
+- name: Enable okta-poller service
+  ansible.builtin.systemd:
+    name: okta-poller
+    enabled: true
+    daemon_reload: true
+
+- name: Start okta-poller service if not running
+  ansible.builtin.systemd:
+    name: okta-poller
+    state: started
+  register: poller_start
+  changed_when: poller_start.status.ActiveState != "active"

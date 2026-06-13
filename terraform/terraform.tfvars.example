@@ -1,0 +1,14 @@
+aws_region      = "us-east-1"
+alert_email     = "you@example.com"
+okta_domain     = "dev-XXXXXXXX.okta.com"
+okta_secret_arn = "arn:aws:secretsmanager:us-east-1:YOUR_ACCOUNT_ID:secret:okta/siem/api_token-XXXXXX"
+
+ami_id           = "ami-XXXXXXXXXXXXXXXXX"
+instance_type    = "t3.micro"
+key_name         = "your-key-pair-name"
+allowed_ssh_cidr = "YOUR.IP.HERE/32"
+
+vpc_id    = ""
+subnet_id = ""
+
+poller_silence_threshold_minutes = 15

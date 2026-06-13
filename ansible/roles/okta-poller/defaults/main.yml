@@ -1,0 +1,24 @@
+---
+# Directory structure
+app_dir:     /opt/okta-poller
+scripts_dir: /opt/okta-poller/scripts
+log_dir:     /opt/okta-poller/logs
+venv_dir:    /opt/okta-poller/venv
+
+# User
+poller_user: ec2-user
+
+# CloudWatch
+cloudwatch_log_group:  /okta/siem
+cloudwatch_log_stream: okta-events
+log_retention_days:    30
+
+# CloudWatch Agent RPM
+cwa_rpm_url: https://s3.amazonaws.com/amazoncloudwatch-agent/redhat/amd64/latest/amazon-cloudwatch-agent.rpm
+cwa_rpm_dest: /tmp/amazon-cloudwatch-agent.rpm
+
+# Python dependencies
+python_packages:
+  - boto3
+  - requests
+  - tenacity

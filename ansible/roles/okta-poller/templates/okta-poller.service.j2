@@ -1,0 +1,23 @@
+[Unit]
+Description=Okta SIEM Event Poller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ poller_user }}
+Group={{ poller_user }}
+WorkingDirectory={{ app_dir }}
+ExecStart={{ app_dir }}/venv/bin/python {{ scripts_dir }}/poller.py
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=okta-poller
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths={{ log_dir }}
+
+[Install]
+WantedBy=multi-user.target

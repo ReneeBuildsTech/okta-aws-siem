@@ -1,0 +1,8 @@
+---
+- name: Okta SIEM Poller — Provision and Deploy
+  hosts: okta_poller
+  become: true
+  become_user: root
+
+  roles:
+    - okta-poller

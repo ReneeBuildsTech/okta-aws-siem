@@ -1,0 +1,11 @@
+---
+- name: restart okta-poller
+  ansible.builtin.systemd:
+    name: okta-poller
+    state: restarted
+    daemon_reload: true
+
+- name: restart cloudwatch-agent
+  ansible.builtin.systemd:
+    name: amazon-cloudwatch-agent
+    state: restarted

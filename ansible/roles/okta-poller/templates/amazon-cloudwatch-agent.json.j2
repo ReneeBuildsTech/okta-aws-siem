@@ -1,0 +1,25 @@
+{
+  "agent": {
+    "run_as_user": "{{ poller_user }}",
+    "logfile": "/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log"
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "{{ log_dir }}/okta-events.log",
+            "log_group_name": "{{ cloudwatch_log_group }}",
+            "log_stream_name": "{{ cloudwatch_log_stream }}",
+            "timezone": "UTC",
+            "timestamp_format": "%Y-%m-%dT%H:%M:%S",
+            "multi_line_start_pattern": "^\\{",
+            "encoding": "utf-8",
+            "retention_in_days": {{ log_retention_days }}
+          }
+        ]
+      }
+    },
+    "force_flush_interval": 15
+  }
+}
