@@ -10,6 +10,9 @@ terraform {
 
   backend "s3" {
     bucket         = "okta-siem-terraform-state-YOUR_ACCOUNT_ID"
+   # NOTE: "stage2" in this path is a copy-paste artifact from initial scaffolding;
+   # left as-is to avoid migrating live Terraform state. Cosmetic only.
+   key = "okta-siem/stage2/terraform.tfstate"
     key            = "okta-siem/stage2/terraform.tfstate"
     region         = "us-east-1"
     encrypt        = true
