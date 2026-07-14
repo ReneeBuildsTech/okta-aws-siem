@@ -32,14 +32,21 @@ This is a portfolio project maintained by a single operator. External contributi
 ---
 
 ## Local Setup
-
 ```bash
 git clone https://github.com/ReneeBuildsTech/okta-aws-siem.git
 cd okta-aws-siem
 cp terraform/terraform.tfvars.example terraform/terraform.tfvars
 cp ansible/inventory.ini.example ansible/inventory.ini
+
+# Build the Firehose transform Lambda package before running Terraform —
+# lambda_function.zip is a build artifact, not tracked in git, and
+# terraform plan/apply will fail with a missing-file error until this runs.
+./terraform/lambda/build.sh
+
 cd terraform && terraform init
 ```
+
+Re-run `./terraform/lambda/build.sh` any time `terraform/lambda/lambda_function.py` changes, before your next `plan` or `apply`.
 
 ---
 
