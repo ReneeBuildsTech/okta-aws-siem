@@ -82,9 +82,9 @@ resource "aws_iam_role_policy" "firehose_lambda_invoke" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "S3Write"
-        Effect   = "Allow"
-        Action   = ["s3:PutObject", "s3:GetBucketLocation", "s3:ListBucket"]
+        Sid    = "S3Write"
+        Effect = "Allow"
+        Action = ["s3:PutObject", "s3:GetBucketLocation", "s3:ListBucket"]
         Resource = [
           aws_s3_bucket.org_siem_logs.arn,
           "${aws_s3_bucket.org_siem_logs.arn}/*"
