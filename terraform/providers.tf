@@ -7,16 +7,6 @@ terraform {
       version = "~> 5.0"
     }
   }
-
-  backend "s3" {
-    bucket = "okta-siem-terraform-state-YOUR_ACCOUNT_ID"
-    # NOTE: "stage2" in this path is a copy-paste artifact from initial scaffolding;
-    # left as-is to avoid migrating live Terraform state. Cosmetic only.
-    key            = "okta-siem/stage2/terraform.tfstate"
-    region         = "us-east-1"
-    encrypt        = true
-    dynamodb_table = "terraform-state-lock"
-  }
 }
 
 provider "aws" {
@@ -25,7 +15,7 @@ provider "aws" {
   default_tags {
     tags = {
       Project   = "okta-siem"
-      Stage     = "2"
+      Stage     = "1"
       ManagedBy = "terraform"
     }
   }

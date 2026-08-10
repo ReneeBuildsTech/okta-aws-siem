@@ -1,6 +1,7 @@
 # Terraform
 terraform/.terraform/
 terraform/terraform.tfvars
+terraform/backend.hcl
 terraform/*.tfstate
 terraform/*.tfstate.backup
 terraform/crash.log
@@ -16,6 +17,7 @@ scripts/__pycache__/
 
 # Secrets / env
 .env
+config/*.env
 *.pem
 *.key
 

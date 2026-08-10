@@ -1,7 +1,7 @@
-# Compliance Mapping — Okta-AWS SIEM Integration
-## Okta System Log · AWS EventBridge · Python · AWS Lambda · EC2 Automation · TLS
+# Compliance Mapping — Okta-AWS SIEM Integration (Stage 1)
+## Okta System Log · AWS Kinesis Firehose · Glue/Athena · CloudWatch · TLS
 
-This document maps every technical control implemented in the Okta-AWS SIEM Integration project to its corresponding requirement across industry compliance frameworks. Each control entry includes the framework, control identifier, requirement description, and the specific implementation evidence from this project.
+This document maps the compliance controls actually implemented in Stage 1 of the Okta-AWS SIEM pipeline to their corresponding requirement across industry compliance frameworks. Per README's own "Detection boundary" section, **Stage 1 is intentionally passive** — it collects, transports, and durably stores Okta events, and alerts if that collection stops. It does not evaluate event content for threats, correlate events, or take automated remediation action; that evaluation layer is Stage 2. Every row below maps to something that genuinely exists in `terraform/main.tf`/`terraform/lambda.tf`/`scripts/poller.py` — no aspirational or Stage-2 capability is represented here.
 
 ---
 
@@ -9,11 +9,13 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
-| Req 7.2.1 | Access to system components must be limited to only those individuals whose job requires such access | AWS IAM execution policies for Lambda restrict permissions strictly to targeted EC2 state changes and log writes (least-privilege write access to CloudWatch) |
-| Req 10.2.1 | Audit logs capture all access to system components | Okta System Log polling captures downstream application, user, and administrative events; stored within AWS CloudWatch Logs with immutable configuration |
-| Req 10.2.4 | Invalid logical access attempts are logged | Failed authentication attempts and suspicious security events captured via Okta API, parsed by the SIEM automation, and flagged for priority review |
-| Req 10.5.1 | Retain audit log history for at least 12 months | AWS CloudWatch log groups configured with specific retention policies; long-term archival offloaded to encrypted Amazon S3 buckets |
-| Req 12.3.3 | All cryptographic keys and certificates are documented and in use | API communication securely establishes session states over TLS 1.3 (HTTPS) to Okta developer endpoints and AWS service APIs |
+| Req 1.3 | Network access to and from the CDE is restricted | Poller EC2 security group restricts egress to HTTPS (443) and DNS (53) only; ingress locked to `allowed_ssh_cidr` |
+| Req 1.3.1 | Inbound traffic to the CDE is restricted | SSH ingress scoped to a single admin CIDR block via `variables.tf`'s `allowed_ssh_cidr` |
+| Req 8.6.3 | Passwords/passphrases for application and system accounts are protected against misuse | Okta API token stored in Secrets Manager, never on disk or in source control; `terraform.tfvars`/`inventory.ini` gitignored, only sanitized `.example` templates committed |
+| Req 10.2.1 | Audit logs capture all access to system components | Okta System Log events streamed via Kinesis Firehose into S3, queryable via Glue/Athena |
+| Req 10.5 | Audit log history is retained and available for analysis | `org-siem-logs` S3 bucket with lifecycle policy; queryable indefinitely via Athena, not just for a CloudWatch retention window |
+| Req 10.5.2 | Failures of critical security control systems are detected and alerted | CloudWatch heartbeat alarm (`poller_silence`) fires on 15-minute ingestion silence, published to SNS |
+| Req 12.3.3 | All cryptographic keys and certificates are documented and in use | Self-signed TLS not applicable here (this is an AWS-to-Okta HTTPS client, not a TLS listener) — all API communication (Okta System Log API, AWS service APIs) is TLS 1.2+ by default via the AWS SDK and Python `requests`/`tenacity` |
 
 ---
 
@@ -21,9 +23,8 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
-| CC6.1 | Logical access security measures restrict access | API calls to Okta use OAuth 2.0 / scoped API tokens; local automation environment restricts access using private regional environment variables (`us-east-1`) |
-| CC7.2 | The entity monitors system components for anomalies | Automated Python engine polls Okta System Log API, parses JSON payloads for anomalous events, and forwards them to AWS CloudWatch for alerting |
-| Section 404 | Management assessment of internal controls over financial reporting | Automated infrastructure remediation (EC2 shutdown automation triggers on critical compliance/IAM anomalies) protects financial reporting hosts from unauthorized access |
+| CC6.1 | Logical access security measures restrict access | Poller IAM role scoped to specific ARN prefixes (Firehose PutRecord, Secrets Manager GetSecretValue, SSM GetParameter) — no wildcard resource grants except where AWS requires `*` |
+| CC7.2 | The entity monitors system components for anomalies | CloudWatch heartbeat alarm detects pipeline silence; DynamoDB cursor table provides evidence of continuous, gapless ingestion across restarts |
 
 ---
 
@@ -31,12 +32,13 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
-| AC-6 | Least Privilege | Dedicated AWS IAM execution roles grant minimal permissions to the Python poller running on EC2 or Lambda |
-| AC-17 | Remote Access | All API communication securely encrypted using HTTPS/TLS 1.2+ for both Okta and AWS regional service endpoints |
-| AU-2 | Event Logging | System log aggregation script collects, sanitizes, and centralizes log streams from Okta Tenant to AWS CloudWatch |
-| AU-14 | Session Audit | Logging script captures event telemetry, operational states, and response outcomes for downstream automation routines |
-| SC-28 | Protection of Information at Rest | AWS Systems Manager Parameter Store / Secrets Manager hosts Okta API tokens securely; encrypted at rest using KMS |
-| SI-2 | Flaw Remediation | Automated containment script automatically shuts down vulnerable, compromised, or unauthorized EC2 compute nodes upon receiving targeted alert events |
+| AC-6 | Least Privilege | Three distinct IAM roles (`okta_poller`, `firehose`, `firehose_transform_lambda`), each scoped only to the actions that specific component needs — the poller role cannot invoke Lambda or write to Glue, for example |
+| AU-2 | Event Logging | Every Okta System Log event is captured via `scripts/poller.py`'s poll loop and written durably to `org-siem-logs` via Firehose |
+| AU-5 | Response to Audit Logging Process Failures | CloudWatch heartbeat alarm + SNS email alert on ingestion silence — the pipeline stopping is itself a detected, alerted condition |
+| SC-7 | Boundary Protection | S3 bucket public access blocks (`block_public_acls`, `restrict_public_buckets`) on both the data lake and Athena results buckets |
+| SC-28 | Protection of Information at Rest | S3 server-side encryption on `org_siem_logs`; Terraform state encrypted (AES256, S3 backend with DynamoDB locking) |
+| SC-39 | Process Isolation | IMDSv2 enforced on the poller EC2 instance (`http_tokens = required`) — mitigates SSRF-based credential theft from the instance metadata service |
+| IA-5 | Authenticator Management | Okta API token in Secrets Manager, Okta domain in SSM Parameter Store — neither ever written to disk in plaintext or committed to source control |
 
 ---
 
@@ -44,10 +46,10 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control | Requirement | Implementation Evidence |
 |---|---|---|
-| A.5.15 | Access control | Scoped Okta Read-Only Administrator tokens limit poller footprint; API key lifecycle managed programmatically |
-| A.8.15 | Logging | Continuous logging of administrative API consumption; operational events indexed inside AWS SIEM pipelines |
-| A.8.16 | Monitoring activities | Automated correlation engine maps Okta security events to AWS host alerts to identify brute-force or privilege escalation anomalies |
-| A.8.24 | Use of cryptography | Standard TLS library calls inside Python automation scripts enforce HTTPS validation for all endpoints |
+| A.5.15 | Access control | IAM roles scoped per-component (poller, Firehose, transform Lambda); no shared credentials between components |
+| A.8.15 | Logging | Okta System Log events centralized into a single, durable, queryable S3 data lake via Firehose |
+| A.8.16 | Monitoring activities | CloudWatch heartbeat alarm monitors pipeline availability; alerts via SNS on silence |
+| A.8.24 | Use of cryptography | TLS for all API communication; AES256 encryption at rest for both the data lake and Terraform state |
 
 ---
 
@@ -55,9 +57,10 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control | Requirement | Implementation Evidence |
 |---|---|---|
-| § 164.308(a)(1) | Security management process | Okta log aggregation provides systematic risk monitoring of access control modifications across active corporate domains |
-| § 164.312(a)(1) | Access control | Automated containment (EC2 shutdown script) halts hosts with active vulnerabilities or anomalous access profiles to protect backend services |
-| § 164.312(b) | Audit controls | Aggregated logs stored in CloudWatch provide a continuous, verifiable log record of user access, administrator actions, and resource access |
+| § 164.308(a)(1) | Security management process | CloudWatch heartbeat alarm provides systematic monitoring of the ingestion pipeline's operational state |
+| § 164.312(a)(1) | Access control | Per-component IAM roles; SSH ingress restricted to a single admin CIDR; S3 buckets not publicly accessible |
+| § 164.312(b) | Audit controls | Durable, queryable event log in S3/Glue/Athena provides a continuous, verifiable record of Okta System Log activity |
+| § 164.312(e)(1) | Transmission security | All Okta API and AWS service API calls use TLS |
 
 ---
 
@@ -65,13 +68,26 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Framework | Controls Mapped |
 |---|---|
-| PCI DSS v4.0 | 5 |
-| SOX ITGC | 3 |
-| NIST SP 800-53 r5 | 6 |
+| PCI DSS v4.0 | 7 |
+| SOX ITGC | 2 |
+| NIST SP 800-53 r5 | 7 |
 | ISO 27001:2022 | 4 |
-| HIPAA Security Rule | 3 |
-| **Total** | **21** |
+| HIPAA Security Rule | 4 |
+| **Total** | **24** |
 
 ---
 
-*All controls verified on RHEL 10, Python 3.11+, and AWS (us-east-1).*
+## What Stage 1 explicitly does not do
+
+Per README's "Detection boundary" and "Out of scope" sections — listed here so this document can't be mistaken for a Stage 2 capability list:
+
+- No real-time threat classification or alerting on individual authentication failures
+- No automated remediation of any kind (no EC2 shutdown, no account lockout, no network isolation)
+- No cross-event correlation or anomaly scoring
+- No EventBridge — event transport is Kinesis Firehose, not EventBridge
+
+See [docs/architecture.md](docs/architecture.md) and the README's "Detection boundary" section for the full scope statement.
+
+---
+
+*All controls implemented and verified on RHEL 10, Python 3.11+, and AWS (us-east-1).*
