@@ -1,7 +1,7 @@
 # P3 — Okta AWS SIEM: Ingestion Foundation (Stage 1)
 
 > **Portfolio context:** This project is part of the [ReneeBuilds Identity & Compliance Platform](https://reneebuilds.com).
-> Previous: [P2 — PAM Simulation](https://github.com/ReneeBuildsTech/pam-sim) · Next: [P3 Stage 2 — Threat Detection & Automated Response](https://github.com/ReneeBuildsTech/project-3-okta-siem-stage2)
+> Previous: [P2 — PAM Simulation](https://github.com/ReneeBuildsTech/pam-sim) · Next: [P3 Stage 2 — Threat Detection & Automated Response](https://github.com/ReneeBuildsTech/okta-aws-siem-stage2)
 > Stage 1 builds the passive ingestion pipeline — Okta event polling, durable state tracking, and a queryable S3 data lake — that Stage 2 turns into an active, AI-enriched detection system. This repo is the upstream foundation for Stage 2, P4, and GRC P2, all of which read from the data lake established here.
 
 ---
@@ -175,6 +175,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 | Alarm coverage | Heartbeat alarm only — detects silence, not degraded/partial ingestion | Add a throughput-floor alarm (e.g., minimum expected events per hour) to catch partial failures |
 | Manual poller credential rotation | Okta API token rotated manually during development | Automated rotation via Secrets Manager rotation Lambda on a fixed schedule |
 | Terraform never applied to a live account | This Stage 1 repo's `terraform/` was scaffolded and only recently made independently applicable — it was not the source of the infrastructure this repo documents, which was deployed as part of Stage 2's shared account. Its backend now points at its own state path (`okta-siem/stage1/terraform.tfstate`), so applying it here would create a second, parallel copy of this stack rather than adopt the existing Stage 2 resources | Run `terraform import` against the existing Stage 2 resources before ever running `apply` here, or treat this repo's Terraform as reference-only documentation of Stage 1's architecture |
+| Poller daemon lives outside this repo's version control | The `okta-poller.service`/`.timer` systemd units that actually run `scripts/poller.py` continuously in production were hand-installed directly on the host (`/etc/systemd/system/`) — not deployed via this repo's Ansible role (a `okta-poller.service.j2` template exists at `ansible/roles/okta-poller/templates/`, but it isn't what's currently running) or any CI pipeline. The live unit also runs the poller under a different project's Python interpreter (`multicloud-identity-governance-NEW/venv/bin/python3`) rather than a venv local to this repo | Bring the systemd unit under the existing Ansible role so it's reproducible from source, and give the poller its own dedicated venv instead of depending on another project's directory staying in place |
 
 ---
 
@@ -309,7 +310,7 @@ okta-aws-siem/
 
 | Project | Repo | Relationship |
 |---|---|---|
-| P3 Stage 2 — Threat Detection & Automated Response | [ReneeBuildsTech/project-3-okta-siem-stage2](https://github.com/ReneeBuildsTech/project-3-okta-siem-stage2) | Downstream — builds real-time EventBridge + Bedrock triage directly on the event stream this stage ingests |
+| P3 Stage 2 — Threat Detection & Automated Response | [ReneeBuildsTech/okta-aws-siem-stage2](https://github.com/ReneeBuildsTech/okta-aws-siem-stage2) | Downstream — builds real-time EventBridge + Bedrock triage directly on the event stream this stage ingests |
 | P4 — IAM Auditor AI | [ReneeBuildsTech/iam-auditor-ai](https://github.com/ReneeBuildsTech/iam-auditor-ai) | Downstream consumer — joins `iam_audit_logs` against `okta_siem_logs` via the Athena catalog established here |
 | GRC P2 — Compliance Monitor | [ReneeBuildsTech/grc-compliance-monitor](https://github.com/ReneeBuildsTech/grc-compliance-monitor) | Independent project on the same shared AWS account — no verified Athena join against `okta_siem_logs` exists today |
 
