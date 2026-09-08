@@ -18,7 +18,7 @@ This is the ingestion substrate the rest of the platform depends on. Stage 2's B
 - **Durable, queryable data lake** — Kinesis Firehose → S3 with Hive-style partition projection; immediately queryable via Athena
 - **Pipeline health monitoring** — CloudWatch alarm on 15-minute ingestion silence; SNS notification if the poller goes dark
 - **Secrets isolation** — Okta API token in Secrets Manager; domain config in SSM Parameter Store; nothing in source control
-- **IaC-managed infrastructure** — Terraform manages EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, and Athena; S3 remote state with DynamoDB locking
+- **IaC-managed infrastructure** — Terraform manages EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, and Athena; S3 remote state with native S3 locking (`use_lockfile`)
 
 ---
 
@@ -50,7 +50,7 @@ This is the ingestion substrate the rest of the platform depends on. Stage 2's B
 | Network boundary | EC2 (RHEL 10), IMDSv2 enforced, egress restricted to 443/53 | VPC-isolated EC2 or Fargate task with PrivateLink to Okta endpoint |
 | IAM boundary | Poller role scoped to specific ARN prefixes — Secrets Manager, S3, DynamoDB, CloudWatch | Production least-privilege role with permission boundary |
 | Data lake | Shared `org-siem-logs-<account-id>` S3 bucket — Hive-partitioned, encrypted at rest | Dedicated SIEM bucket with S3 Object Lock + cross-region replication |
-| State backend | S3 + DynamoDB lock — AES256 encrypted Terraform state | Same pattern, scaled — this is already the production-equivalent approach |
+| State backend | S3 with native S3 locking (`use_lockfile`) — AES256 encrypted Terraform state | Same pattern, scaled — this is already the production-equivalent approach |
 
 **Mock data:** Stage 1 runs continuously against a live Okta developer tenant rather than synthetic fixtures — the poller, cursor, and Firehose pipeline are exercised by real (low-volume, non-production) Okta System Log events. There is no local mock-data generator in this repo; Stage 2 introduces `tests/fixtures/okta_failure_event.json` for isolated Lambda testing once the pipeline reaches the detection layer.
 
@@ -98,7 +98,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 - **DynamoDB cursor** — stores the last-processed Okta event cursor; read on every poller start, ensuring a restart resumes exactly where it left off rather than re-processing or dropping events.
 - **Kinesis Firehose + Lambda transform** — delivers poller output to S3; a Lambda transformation unwraps the gzip/base64 CloudWatch Logs subscription-filter envelope before delivery, so Athena receives clean JSON rather than an unparseable wrapped payload.
 - **S3 data lake** (`org-siem-logs-<account-id>`, shared) — Hive-partitioned storage (`source=okta-siem/year=/month=/day=/`); the durable, queryable record every downstream project reads from.
-- **Terraform infrastructure** (`terraform/`) — EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, Athena, SNS; S3 remote backend with DynamoDB state locking.
+- **Terraform infrastructure** (`terraform/`) — EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, Athena, SNS; S3 remote backend with native S3 state locking (`use_lockfile`), no separate lock table.
 - **Ansible provisioning role** (`ansible/`) — idempotent EC2 provisioning and deployment; systemd service installation with auto-restart on failure.
 - **CloudWatch heartbeat alarm** — fires via SNS if no ingestion activity is detected for 15 minutes, converting pipeline silence into an alertable event rather than a silent gap.
 - **Glue Catalog + Athena** (`okta_siem_db`) — schema definition over the S3 data lake; the same catalog Stage 2, P4, and GRC P2 all query against for cross-project correlation.
@@ -111,7 +111,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 |---|---|---|
 | Language | Python 3.12 | Type hint support; consistent runtime across all platform projects |
 | Compute | AWS EC2 (RHEL 10) + systemd | Persistent poller process; systemd service provides 60s cadence without cron gaps or missed restarts |
-| IaC | Terraform >= 1.7.0 | Declarative infrastructure; S3 + DynamoDB remote state enables safe collaboration and drift tracking |
+| IaC | Terraform >= 1.10.0 | Declarative infrastructure; S3 remote state with native locking (`use_lockfile`) enables safe collaboration and drift tracking |
 | Streaming | Amazon Kinesis Firehose | Managed delivery to S3 with built-in retry and Lambda transformation hook — no custom buffering logic needed |
 | State tracking | Amazon DynamoDB | Single-digit-millisecond cursor read/write; guarantees idempotent restarts at negligible cost |
 | Storage | Amazon S3 (Hive-partitioned) | Cost-efficient durable storage; partition projection avoids costly `MSCK REPAIR TABLE` calls at query time |
@@ -174,7 +174,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 | Single-region data lake | S3 bucket in `us-east-1` only | Cross-region replication for disaster recovery and data residency requirements |
 | Alarm coverage | Heartbeat alarm only — detects silence, not degraded/partial ingestion | Add a throughput-floor alarm (e.g., minimum expected events per hour) to catch partial failures |
 | Manual poller credential rotation | Okta API token rotated manually during development | Automated rotation via Secrets Manager rotation Lambda on a fixed schedule |
-| Terraform never applied to a live account | This Stage 1 repo's `terraform/` was scaffolded and only recently made independently applicable — it was not the source of the infrastructure this repo documents, which was deployed as part of Stage 2's shared account. Its backend now points at its own state path (`okta-siem/stage1/terraform.tfstate`), so applying it here would create a second, parallel copy of this stack rather than adopt the existing Stage 2 resources | Run `terraform import` against the existing Stage 2 resources before ever running `apply` here, or treat this repo's Terraform as reference-only documentation of Stage 1's architecture |
+| Terraform never applied to a live account | This Stage 1 repo's `terraform/` was scaffolded and only recently made independently applicable — it was not the source of the infrastructure this repo documents, which was deployed as part of Stage 2's shared account. Its backend now points at its own state path (`okta-siem/stage1/terraform.tfstate`), so applying it here would create a second, parallel copy of this stack rather than adopt the existing Stage 2 resources. This also means the backend's `use_lockfile` locking config is verified only via `terraform init`/`validate` against the real bucket (both succeeded, 2026-09-08) — it has never been exercised by a real `plan`/`apply` that would actually acquire and release a lock, unlike Stage 2's backend, which has | Run `terraform import` against the existing Stage 2 resources before ever running `apply` here, or treat this repo's Terraform as reference-only documentation of Stage 1's architecture |
 | Poller daemon lives outside this repo's version control | The `okta-poller.service`/`.timer` systemd units that actually run `scripts/poller.py` continuously in production were hand-installed directly on the host (`/etc/systemd/system/`) — not deployed via this repo's Ansible role (a `okta-poller.service.j2` template exists at `ansible/roles/okta-poller/templates/`, but it isn't what's currently running) or any CI pipeline. The live unit also runs the poller under a different project's Python interpreter (`multicloud-identity-governance-NEW/venv/bin/python3`) rather than a venv local to this repo | Bring the systemd unit under the existing Ansible role so it's reproducible from source, and give the poller its own dedicated venv instead of depending on another project's directory staying in place |
 
 ---
@@ -268,7 +268,7 @@ okta-aws-siem/
 │   ├── variables.tf                 # Input variable declarations
 │   ├── outputs.tf                   # Stack output values
 │   ├── providers.tf                 # AWS provider version constraints
-│   ├── backend.tf                   # S3 remote state + DynamoDB lock configuration (bucket supplied via backend.hcl)
+│   ├── backend.tf                   # S3 remote state with native S3 locking (use_lockfile; bucket supplied via backend.hcl)
 │   ├── backend.hcl.example          # Safe backend-config template — no real bucket name
 │   ├── .terraform.lock.hcl          # Provider version lock file
 │   └── terraform.tfvars.example     # Safe variable template — no secrets
@@ -300,7 +300,7 @@ okta-aws-siem/
 
 - `terraform.tfvars` and `inventory.ini` excluded from source control via `.gitignore` — only sanitized `.example` templates are committed
 - Okta API token retrieved from Secrets Manager at runtime — never written to disk or environment variables
-- Terraform state encrypted at rest (AES256) with DynamoDB locking to prevent concurrent-apply corruption
+- Terraform state encrypted at rest (AES256) with native S3 locking (`use_lockfile`) to prevent concurrent-apply corruption — no separate DynamoDB lock table
 - EC2 key pair rotated during development; old public key removed from `authorized_keys`
 - IMDSv2 enforced at the instance level — mitigates the most common EC2 SSRF-to-credential-theft pattern
 
