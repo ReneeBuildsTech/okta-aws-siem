@@ -79,6 +79,30 @@ def write_events(events):
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     with LOG_FILE.open("a", encoding="utf-8") as f:
         for event in events:
+            # Extract and normalize the actor object
+            actor = event.get("actor", {})
+            if isinstance(actor, dict):
+                login = actor.get("login")
+                alternate_id = actor.get("alternateId")
+
+                # Ensure primary identifier resolution fallback
+                actor["login"] = login or alternate_id
+                actor["alternateId"] = alternate_id
+
+                if not actor["login"] and not actor["alternateId"]:
+                    log.warning(f"Event {event.get('uuid', '<no uuid>')} has actor with no login or alternateId")
+
+                # Mutate event with sanitized actor block
+                event["actor"] = actor
+            else:
+                # actor exists but isn't a dict (e.g. null) -- normalize into the
+                # same shape as the dict case so Glue/Athena sees a consistent
+                # struct, but keep the original value around under "raw" since
+                # this shape has never been observed in real data and would be
+                # worth inspecting if it ever shows up
+                log.warning(f"Event {event.get('uuid', '<no uuid>')} has non-dict actor ({type(actor).__name__}): {actor!r}")
+                event["actor"] = {"login": None, "alternateId": None, "raw": actor}
+
             f.write(json.dumps(event, ensure_ascii=False) + "\n")
     log.info(f"Wrote {len(events)} events to {LOG_FILE}")
     return len(events)
