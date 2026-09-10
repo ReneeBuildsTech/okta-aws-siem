@@ -13,11 +13,15 @@
     - "{{ log_dir }}"
 
 # ── 2. CloudWatch Agent ───────────────────────────────────────────────────────
+# Tagged `cloudwatch` -- not yet decided whether this VM should run the agent
+# at all; tagging preserves the option (`--skip-tags cloudwatch` to omit)
+# without forcing that decision as part of the venv/local-targeting fix.
 - name: Check if CloudWatch Agent is installed
   ansible.builtin.command: rpm -q amazon-cloudwatch-agent
   register: cwa_installed
   changed_when: false
   failed_when: false
+  tags: [cloudwatch]
 
 - name: Download CloudWatch Agent RPM
   ansible.builtin.get_url:
@@ -25,10 +29,12 @@
     dest: "{{ cwa_rpm_dest }}"
     mode: "0644"
   when: cwa_installed.rc != 0
+  tags: [cloudwatch]
 
 - name: Install CloudWatch Agent RPM
   ansible.builtin.command: rpm -Uvh {{ cwa_rpm_dest }}
   when: cwa_installed.rc != 0
+  tags: [cloudwatch]
 
 # ── 3. CloudWatch Agent config ────────────────────────────────────────────────
 - name: Write CloudWatch Agent config to temp location
@@ -38,6 +44,7 @@
     owner: root
     group: root
     mode: "0644"
+  tags: [cloudwatch]
 
 - name: Check if CloudWatch Agent config differs
   ansible.builtin.command: >
@@ -46,6 +53,7 @@
   register: cwa_diff
   changed_when: false
   failed_when: false
+  tags: [cloudwatch]
 
 - name: Apply CloudWatch Agent config if changed
   ansible.builtin.command: >
@@ -55,12 +63,14 @@
     -s
   when: cwa_diff.rc != 0
   notify: restart cloudwatch-agent
+  tags: [cloudwatch]
 
 - name: Enable and start CloudWatch Agent
   ansible.builtin.systemd:
     name: amazon-cloudwatch-agent
     enabled: true
     state: started
+  tags: [cloudwatch]
 
 # ── 4. Python venv ────────────────────────────────────────────────────────────
 - name: Create Python venv
