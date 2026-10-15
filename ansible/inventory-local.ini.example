@@ -1,0 +1,27 @@
+; Local-execution inventory for running the okta-poller role directly on this
+; VM, as opposed to ansible.cfg's remote_user=ec2-user / SSH-key defaults,
+; which target a separate remote EC2 host. Invoke explicitly:
+;
+;   ansible-playbook -i inventory-local.ini site.yml --skip-tags cloudwatch
+;
+; ansible.cfg's remote-target defaults are left untouched -- they may still be
+; the right choice for a future run against that EC2 host.
+;
+; Vars below override defaults/main.yml (which describes the EC2/opt-based
+; layout) to match this VM's actual, live deployment. log_dir is intentionally
+; left at its default (/opt/okta-poller/logs) -- poller.py hardcodes LOG_FILE
+; to that exact path independent of where the app/venv themselves live.
+;
+; Copy this file to inventory-local.ini (gitignored) and fill in the real
+; user and path for this VM.
+
+[okta_poller]
+localhost ansible_connection=local
+
+[okta_poller:vars]
+ansible_user=YOUR_USER
+ansible_python_interpreter=/usr/bin/python3
+poller_user=YOUR_USER
+app_dir=/home/YOUR_USER/okta-aws-siem
+scripts_dir=/home/YOUR_USER/okta-aws-siem/scripts
+venv_dir=/home/YOUR_USER/okta-aws-siem/venv

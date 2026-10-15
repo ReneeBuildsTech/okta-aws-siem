@@ -8,7 +8,7 @@ terraform/crash.log
 terraform/lambda/lambda_function.zip
 
 # Ansible live inventory
-ansible/inventory.ini
+ansible/inventory*.ini
 
 # Python
 *.pyc
