@@ -8,7 +8,7 @@
 
 ## Portfolio Summary
 
-Threat detection is only as good as the data feeding it — and getting that data reliably out of a SaaS identity provider and into a queryable, durable store is a non-trivial pipeline in its own right. Stage 1 solves that problem: a systemd-managed EC2 poller pulls the Okta System Log API on a 60-second cadence, tracks cursor state in DynamoDB so it's designed to resume from where it left off after a restart (measured operation shows the same events being re-matched on nearly every cycle, not just across restarts — see Known Limitations; fix pending), and streams every event through Kinesis Firehose into a Hive-partitioned S3 data lake. A CloudWatch heartbeat alarm ensures pipeline silence is itself an alertable condition, not a silent blind spot.
+Threat detection is only as good as the data feeding it — and getting that data reliably out of a SaaS identity provider and into a queryable, durable store is a non-trivial pipeline in its own right. Stage 1 solves that problem: a systemd-managed poller (`scripts/poller.py`, running on a non-EC2 host) pulls the Okta System Log API on a 60-second cadence and tracks cursor state in DynamoDB, designed to resume from where it left off after a restart (measured operation shows the same events being re-matched on nearly every cycle, not just across restarts — see Known Limitations; fix pending). This poller writes only to a local log file and has never had a Firehose client; whatever has been reaching Kinesis Firehose and the shared S3 data lake is a separate, undocumented process on Stage 2's EC2 instance, outside either repo's version control (see Known Limitations). A CloudWatch heartbeat alarm is designed to make pipeline silence an alertable condition, but nothing currently publishes the metric it watches (see Known Limitations).
 
 This is the ingestion substrate the rest of the platform depends on. Stage 2's Bedrock-enriched alerting, P4's cross-project Athena correlation, and GRC P2's compliance-finding joins all read from the S3 data lake and Glue catalog established here.
 
@@ -91,7 +91,7 @@ aws dynamodb get-item --table-name okta-siem-cursor --key '{"poller_id":{"S":"<p
 [CloudWatch Heartbeat Alarm] ──(15-min silence threshold)──► [SNS: pipeline-down-alert]
 
 Cross-project consumers of this data lake (established here, extended downstream):
-  Stage 2  ──► Bedrock triage against a historical snapshot of this stream (Stage 2's own pipeline is currently stopped)
+  Stage 2  ──► Bedrock triage against this stream (Stage 2's pipeline was live through 2026-10-16; its poller timer was paused that day as a precaution — see Stage 2's README)
   P4       ──► iam_audit_logs (Glue) — joined against okta_siem_logs via Athena
 ```
 
@@ -108,7 +108,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 - **Okta poller** (`scripts/poller.py`) — polls Okta System Log API every 60 seconds via a persistent systemd service; retrieves API token from Secrets Manager and domain from SSM at startup; only follows the Okta `rel="next"` pagination link when the page contains events, preventing an infinite empty-page loop; writes events to a local log file (see the Status note under Operational Architecture for how that file is meant to reach Firehose).
 - **DynamoDB cursor** — stores the last-processed Okta event cursor; read on every poller start. Designed to resume from where it left off, but the poller derives its next `since` from the last event's `published` timestamp on Okta polling-mode requests, which Okta documents as filtered and ordered by internal persistence time rather than `published` ([developer.okta.com/docs/reference/system-log-query/](https://developer.okta.com/docs/reference/system-log-query/)) — so in measured practice the same events are matched repeatedly: 99.63% of local log lines are duplicates of 244 distinct events overall, and 99.89% are duplicates of just 24 distinct events over the last 3 days (measured 2026-10-16). See Known Limitations; fix pending.
 - **Kinesis Firehose + Lambda transform** — delivers poller output to S3; a Lambda transformation unwraps the gzip/base64 CloudWatch Logs subscription-filter envelope before delivery, so Athena receives clean JSON rather than an unparseable wrapped payload.
-- **S3 data lake** (`org-siem-logs-<account-id>`, shared) — Hive-partitioned storage (`source=okta-siem/year=/month=/day=/`); the durable, queryable record every downstream project reads from.
+- **S3 data lake** (`org-siem-logs-<account-id>`, shared) — Hive-partitioned storage (`source=okta/year=/month=/day=/`); the durable, queryable record every downstream project reads from.
 - **Terraform infrastructure** (`terraform/`) — EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, Athena, SNS; S3 remote backend with native S3 state locking (`use_lockfile`), no separate lock table.
 - **Ansible provisioning role** (`ansible/`) — idempotent EC2 provisioning and deployment; systemd service installation with auto-restart on failure.
 - **CloudWatch heartbeat alarm** — designed to fire via SNS if no ingestion activity is detected for 15 minutes. It watches a custom `PollerHeartbeat` metric that `scripts/poller.py` doesn't currently publish (the script has no CloudWatch client), so today there's no data path driving it — converting pipeline silence into an alertable event is the design intent, not yet a live behavior.
@@ -167,7 +167,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 | | SC-39 | Process Isolation | IMDSv2 enforcement mitigates SSRF-based credential theft from instance metadata |
 
 > **QSA Evidence Pointer:** Primary audit artifacts for this project:
-> - `org-siem-logs-<account-id>` S3 bucket, `source=okta-siem/` prefix — the durable, queryable event record itself
+> - `org-siem-logs-<account-id>` S3 bucket, `source=okta/` prefix — the durable, queryable event record itself
 > - DynamoDB cursor table — designed to resume ingestion from a stored cursor across restarts; no gap has been measured or ruled out (see Known Limitations for a separate, measured duplicate-event-matching issue)
 > - CloudWatch heartbeat alarm history — evidence of pipeline availability monitoring per Req 10.5.2
 > - `docs/architecture.md` — full pipeline and component documentation
@@ -194,7 +194,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 ## AI Security Forward-Link
 
 Stage 1 produces the raw, structured Okta event stream that every downstream AI-security capability in this platform depends on. In a future iteration, this foundation enables:
-- **Stage 2's Bedrock triage** — an EventBridge + Lambda + Bedrock pipeline that classified authentication failures against events this pipeline ingests; per Stage 2's own current status, its live pipeline is stopped and its data is a static historical snapshot
+- **Stage 2's Bedrock triage** — an EventBridge + Lambda + Bedrock pipeline that classifies authentication failures against events this pipeline ingests; per Stage 2's own current status, its pipeline was live through 2026-10-16, when its poller timer was paused as a precaution
 - **Behavioral baselining** — a durable event history this pipeline is designed to guarantee (via DynamoDB cursor state) would be useful training data for a per-identity authentication baseline model; gaplessness hasn't been measured, and measured operation shows heavy duplicate event matching (see Known Limitations)
 - **Cross-project correlation** — because this stage establishes the shared Glue catalog (`okta_siem_db`), every subsequent project (P4, GRC P2) can join against Okta events without re-building ingestion infrastructure
 
@@ -265,7 +265,7 @@ aws dynamodb get-item --table-name okta-siem-cursor --key '{"poller_id":{"S":"<p
 # names this report avoids printing.
 
 # Verify events are landing in the S3 data lake
-aws s3 ls s3://org-siem-logs-<account-id>/source=okta-siem/ --recursive | tail -5
+aws s3 ls s3://org-siem-logs-<account-id>/source=okta/ --recursive | tail -5
 
 # Verify the Glue/Athena schema resolves and returns recent events
 aws athena start-query-execution \
@@ -339,7 +339,7 @@ okta-aws-siem/
 
 | Project | Repo | Relationship |
 |---|---|---|
-| P3 Stage 2 — Threat Detection & Automated Response | [ReneeBuildsTech/okta-aws-siem-stage2](https://github.com/ReneeBuildsTech/okta-aws-siem-stage2) | Downstream — built real-time EventBridge + Bedrock triage against the event stream this stage ingests; per Stage 2's own current status, its live pipeline is stopped and its data is a static historical snapshot |
+| P3 Stage 2 — Threat Detection & Automated Response | [ReneeBuildsTech/okta-aws-siem-stage2](https://github.com/ReneeBuildsTech/okta-aws-siem-stage2) | Downstream — built real-time EventBridge + Bedrock triage against the event stream this stage ingests; per Stage 2's own current status, its pipeline was live through 2026-10-16, when its poller timer was paused as a precaution |
 | P4 — IAM Auditor AI | [ReneeBuildsTech/iam-auditor-ai](https://github.com/ReneeBuildsTech/iam-auditor-ai) | Downstream consumer — joins `iam_audit_logs` against `okta_siem_logs` via the Athena catalog established here |
 | GRC P2 — Compliance Monitor | [ReneeBuildsTech/grc-compliance-monitor](https://github.com/ReneeBuildsTech/grc-compliance-monitor) | Independent project on the same shared AWS account — no verified Athena join against `okta_siem_logs` exists today |
 
