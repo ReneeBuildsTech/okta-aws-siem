@@ -7,6 +7,9 @@ All notable changes to this project will be documented in this file.
 ### Added
 - Regulatory Framework Alignment matrix to main README mapping architecture to NIST SP 800-53 r5, PCI DSS v4.0, and SOC 2 TSC.
 
+### Fixed
+- Doc-only accuracy pass across README.md, docs/architecture.md, and COMPLIANCE.md: corrected the data-path diagrams (the poller was shown calling Firehose directly; it doesn't), the IAM least-privilege claim (re-derived the actual wildcard exception from all Terraform policies), the Known Limitations poller entry (stale venv-path claim), Stage 2 status references, the Terraform version prerequisite, the Verification section's commands, and the Repository Structure tree.
+
 ## [1.0.0] - 2026-06-13
 
 ### Added
@@ -43,7 +46,7 @@ All notable changes to this project will be documented in this file.
 - S3 public access blocked on all buckets — `block_public_acls`, `restrict_public_buckets` enabled
 - Terraform state encrypted at rest — AES256 on S3 backend with DynamoDB locking
 - EC2 root volume encrypted — gp3, AES256
-- IAM poller role scoped to specific ARN prefixes — no wildcard resource grants except `logs:DescribeLogGroups` which requires `*` by AWS design
+- IAM poller role scoped to specific ARN prefixes — no wildcard resource grants (the one wildcard-scoped grant in the stack is the Firehose-transform Lambda's own CloudWatch Logs actions, on a separate role)
 - Firehose IAM role `lambda:InvokeFunction` scoped to specific function ARN — not `*`
 - Okta API token rotated during development — old token revoked in Okta console post-rotation
 - EC2 key pair rotated — `okta-siem-key` replaced with `your-key-name`; old public key removed from `authorized_keys`

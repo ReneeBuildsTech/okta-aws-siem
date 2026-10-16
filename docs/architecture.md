@@ -28,6 +28,10 @@
 ▼
 [Amazon Athena Workgroup] (Analytical Query Reporting Engine)
 
+**Status note (as currently deployed):** this is the designed path. The CloudWatch Unified
+Agent is not installed on the current host, so only the first step is live today —
+`scripts/poller.py` writes to the local log file and nothing currently tails it onward.
+
 ## Components
 
 ### Poller (scripts/poller.py)
