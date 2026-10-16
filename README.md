@@ -64,7 +64,7 @@ aws dynamodb get-item --table-name okta-siem-cursor --key '{"poller_id":{"S":"<p
 ## Operational Architecture
 
 ```
-[Okta API Plane] ──(HTTPS Poll / 60s systemd service)──► [EC2 Agent: poller.py]
+[Okta API Plane] ──(HTTPS Poll / 60s systemd service)──► [Poller Host: poller.py]
                                                                     │
                                                     (Secrets Manager: API token)
                                                     (SSM Parameter Store: domain)
@@ -111,7 +111,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 - **S3 data lake** (`org-siem-logs-<account-id>`, shared) — Hive-partitioned storage (`source=okta-siem/year=/month=/day=/`); the durable, queryable record every downstream project reads from.
 - **Terraform infrastructure** (`terraform/`) — EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, Athena, SNS; S3 remote backend with native S3 state locking (`use_lockfile`), no separate lock table.
 - **Ansible provisioning role** (`ansible/`) — idempotent EC2 provisioning and deployment; systemd service installation with auto-restart on failure.
-- **CloudWatch heartbeat alarm** — fires via SNS if no ingestion activity is detected for 15 minutes, converting pipeline silence into an alertable event rather than a silent gap.
+- **CloudWatch heartbeat alarm** — designed to fire via SNS if no ingestion activity is detected for 15 minutes. It watches a custom `PollerHeartbeat` metric that `scripts/poller.py` doesn't currently publish (the script has no CloudWatch client), so today there's no data path driving it — converting pipeline silence into an alertable event is the design intent, not yet a live behavior.
 - **Glue Catalog + Athena** (`okta_siem_db`) — schema definition over the S3 data lake; the same catalog Stage 2, P4, and GRC P2 all query against for cross-project correlation.
 
 ---
@@ -143,7 +143,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 | SSRF mitigation | IMDSv2 enforced — `http_tokens = required` | `terraform/main.tf` | NIST SC-39 |
 | Egress restriction | Security group limits outbound to HTTPS (443) and DNS (53) only | `terraform/main.tf` | PCI DSS Req 1.3 |
 | SSH access control | Ingress locked to admin CIDR via `allowed_ssh_cidr` variable | `terraform/variables.tf` | PCI DSS Req 1.3.1 |
-| Public access prevention | `block_public_acls`, `restrict_public_buckets` enabled on all buckets | `terraform/main.tf` | PCI DSS Req 1.3 / NIST SC-7 |
+| Public access prevention | `block_public_acls`, `restrict_public_buckets`, and versioning declared in this repo's Terraform for all buckets — but the live `org-siem-logs` bucket is owned by Stage 2's applied infrastructure (see Known Limitations), so these settings aren't verified against the bucket actually in use | `terraform/main.tf` | PCI DSS Req 1.3 / NIST SC-7 |
 | Encryption at rest | Terraform state (AES256, S3 backend); EC2 root volume (gp3, AES256) | `terraform/backend.tf` | NIST SC-28 |
 | Least-privilege IAM | Poller role scoped to specific ARN prefixes, no wildcards. One exception elsewhere in the stack: the Firehose-transform Lambda's execution role grants its own CloudWatch Logs actions across the whole account (`arn:aws:logs:<region>:<account-id>:*`) rather than scoping to just its own log group | `terraform/main.tf`, `terraform/lambda.tf` | NIST AC-6 |
 | Secrets isolation | Okta API token in Secrets Manager; domain in SSM Parameter Store | `scripts/poller.py` | PCI DSS Req 8.6.3 / NIST IA-5 |
@@ -237,6 +237,8 @@ cd ../ansible
 ansible-playbook -i inventory.ini site.yml
 ```
 
+> **Note:** This flow (`terraform apply` → `ansible-playbook -i inventory.ini`) hasn't been exercised end-to-end — Terraform has 0 applied resources today (see Known Limitations), so no EC2 host has existed yet to run the Ansible step against.
+
 > **Note:** The Okta API token and AWS credentials must never be committed. `terraform.tfvars` and `inventory.ini` are gitignored — only the sanitized `.example` templates are tracked.
 
 ---
@@ -257,6 +259,10 @@ stat -c '%y %s' /opt/okta-poller/logs/okta-events.log
 # Verify the DynamoDB cursor is advancing (confirms events are being processed)
 aws dynamodb get-item --table-name okta-siem-cursor --key '{"poller_id":{"S":"<poller-id>"}}'
 
+# The three checks below exercise the real resource shapes but weren't run
+# as part of this pass — doing so would mean citing the real bucket/alarm
+# names this report avoids printing.
+
 # Verify events are landing in the S3 data lake
 aws s3 ls s3://org-siem-logs-<account-id>/source=okta-siem/ --recursive | tail -5
 
@@ -265,7 +271,9 @@ aws athena start-query-execution \
   --query-string "SELECT * FROM okta_siem_db.okta_siem_logs ORDER BY published DESC LIMIT 5" \
   --result-configuration OutputLocation=s3://okta-siem-athena-results-<account-id>/
 
-# Verify the CloudWatch heartbeat alarm is in OK state (not ALARM/silent)
+# Verify the CloudWatch heartbeat alarm is in OK state (not ALARM/silent) —
+# note it watches a custom metric the poller doesn't currently publish, see
+# the CloudWatch heartbeat alarm bullet under Component Breakdown
 aws cloudwatch describe-alarms --alarm-names okta-siem-heartbeat --query "MetricAlarms[0].StateValue"
 ```
 
@@ -321,7 +329,7 @@ okta-aws-siem/
 - `terraform.tfvars` and `inventory.ini` excluded from source control via `.gitignore` — only sanitized `.example` templates are committed
 - Okta API token retrieved from Secrets Manager at runtime — never written to disk or environment variables
 - Terraform state encrypted at rest (AES256) with native S3 locking (`use_lockfile`) to prevent concurrent-apply corruption — no separate DynamoDB lock table
-- EC2 key pair rotated during development; old public key removed from `authorized_keys`
+- EC2 key pair rotated during development (per CHANGELOG); this host has no `authorized_keys` file to check today, so the cleanup step isn't independently verifiable from current state
 - IMDSv2 enforced at the instance level — mitigates the most common EC2 SSRF-to-credential-theft pattern
 
 ---

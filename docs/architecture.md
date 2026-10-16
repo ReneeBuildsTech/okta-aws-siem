@@ -51,7 +51,7 @@ Agent is not installed on the current host, so only the first step is live today
 
 ### Automation (ansible/)
 - Single role: `okta-poller`
-- Idempotent — safe to run repeatedly; 0 changed on subsequent runs
+- Designed to be idempotent — safe to run repeatedly; a second run reporting `0 changed` hasn't been exercised against the live host in this pass
 - Handles: directory structure, CloudWatch Agent, Python venv, poller deployment, systemd service
 - Triggered on `poller.py` change: restarts the service automatically
 
@@ -60,5 +60,5 @@ Agent is not installed on the current host, so only the first step is live today
 - IMDSv2 enforced — prevents SSRF attacks against instance metadata
 - Security group — SSH ingress restricted to admin CIDR; HTTPS egress only
 - S3 — public access blocked, AES256 encryption, versioning enabled
-- Terraform state — encrypted at rest, DynamoDB locking prevents concurrent applies
+- Terraform state — encrypted at rest, native S3 locking (`use_lockfile`) prevents concurrent applies — no separate DynamoDB lock table
 
