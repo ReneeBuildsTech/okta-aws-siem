@@ -24,7 +24,7 @@ This document maps the compliance controls actually implemented in Stage 1 of th
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
 | CC6.1 | Logical access security measures restrict access | Poller IAM role scoped to specific ARN prefixes (CloudWatch Logs, DynamoDB, Secrets Manager GetSecretValue, SNS Publish, SSM GetParameter) — no wildcard resource grants. Firehose PutRecord is a separate role, also scoped to one resource |
-| CC7.2 | The entity monitors system components for anomalies | CloudWatch heartbeat alarm detects pipeline silence; DynamoDB cursor table provides evidence of continuous, gapless ingestion across restarts |
+| CC7.2 | The entity monitors system components for anomalies | CloudWatch heartbeat alarm detects pipeline silence; DynamoDB cursor table is designed to resume ingestion across restarts — no gap has been measured or ruled out, and a separate, measured duplicate-event-matching issue is documented in README's Known Limitations |
 
 ---
 

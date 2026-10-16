@@ -8,13 +8,13 @@
 
 ## Portfolio Summary
 
-Threat detection is only as good as the data feeding it — and getting that data reliably out of a SaaS identity provider and into a queryable, durable store is a non-trivial pipeline in its own right. Stage 1 solves that problem: a systemd-managed EC2 poller pulls the Okta System Log API on a 60-second cadence, tracks cursor state in DynamoDB so restarts never re-process or drop events, and streams every event through Kinesis Firehose into a Hive-partitioned S3 data lake. A CloudWatch heartbeat alarm ensures pipeline silence is itself an alertable condition, not a silent blind spot.
+Threat detection is only as good as the data feeding it — and getting that data reliably out of a SaaS identity provider and into a queryable, durable store is a non-trivial pipeline in its own right. Stage 1 solves that problem: a systemd-managed EC2 poller pulls the Okta System Log API on a 60-second cadence, tracks cursor state in DynamoDB so it's designed to resume from where it left off after a restart (measured operation shows the same events being re-matched on nearly every cycle, not just across restarts — see Known Limitations; fix pending), and streams every event through Kinesis Firehose into a Hive-partitioned S3 data lake. A CloudWatch heartbeat alarm ensures pipeline silence is itself an alertable condition, not a silent blind spot.
 
 This is the ingestion substrate the rest of the platform depends on. Stage 2's Bedrock-enriched alerting, P4's cross-project Athena correlation, and GRC P2's compliance-finding joins all read from the S3 data lake and Glue catalog established here.
 
 **Key capabilities:**
 - **Continuous Okta event polling** — a persistent systemd service runs `poller.py`, polling every 60 seconds; auto-restart on failure
-- **Stateful, idempotent ingestion** — DynamoDB cursor guarantees no event is re-processed or dropped across restarts
+- **Stateful cursor tracking** — DynamoDB cursor is designed so a restart resumes from where it left off; measured operation shows the poller re-matching the same events on nearly every cycle (99.63% of local log lines are duplicates — see Known Limitations), not just across restarts; fix pending
 - **Durable, queryable data lake** — Kinesis Firehose → S3 with Hive-style partition projection; immediately queryable via Athena
 - **Pipeline health monitoring** — CloudWatch alarm on 15-minute ingestion silence; SNS notification if the poller goes dark
 - **Secrets isolation** — Okta API token in Secrets Manager; domain config in SSM Parameter Store; nothing in source control
@@ -82,7 +82,7 @@ aws dynamodb get-item --table-name okta-siem-cursor --key '{"poller_id":{"S":"<p
                                                                     │
                                               (Lambda: unwrap CloudWatch envelope)
                                                                     ▼
-[DynamoDB Cursor State] ◄──(idempotent restart)── [S3 Data Lake] ◄──(Hive Partitions)
+[DynamoDB Cursor State] ◄──(resumes from cursor)── [S3 Data Lake] ◄──(Hive Partitions)
                                                         │
                                                         ├──► [Glue Data Catalog: okta_siem_db]
                                                         │
@@ -106,7 +106,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 ## Component Breakdown
 
 - **Okta poller** (`scripts/poller.py`) — polls Okta System Log API every 60 seconds via a persistent systemd service; retrieves API token from Secrets Manager and domain from SSM at startup; only follows the Okta `rel="next"` pagination link when the page contains events, preventing an infinite empty-page loop; writes events to a local log file (see the Status note under Operational Architecture for how that file is meant to reach Firehose).
-- **DynamoDB cursor** — stores the last-processed Okta event cursor; read on every poller start, ensuring a restart resumes exactly where it left off rather than re-processing or dropping events.
+- **DynamoDB cursor** — stores the last-processed Okta event cursor; read on every poller start. Designed to resume from where it left off, but the poller derives its next `since` from the last event's `published` timestamp on Okta polling-mode requests, which Okta documents as filtered and ordered by internal persistence time rather than `published` ([developer.okta.com/docs/reference/system-log-query/](https://developer.okta.com/docs/reference/system-log-query/)) — so in measured practice the same events are matched repeatedly: 99.63% of local log lines are duplicates of 244 distinct events overall, and 99.89% are duplicates of just 24 distinct events over the last 3 days (measured 2026-10-16). See Known Limitations; fix pending.
 - **Kinesis Firehose + Lambda transform** — delivers poller output to S3; a Lambda transformation unwraps the gzip/base64 CloudWatch Logs subscription-filter envelope before delivery, so Athena receives clean JSON rather than an unparseable wrapped payload.
 - **S3 data lake** (`org-siem-logs-<account-id>`, shared) — Hive-partitioned storage (`source=okta-siem/year=/month=/day=/`); the durable, queryable record every downstream project reads from.
 - **Terraform infrastructure** (`terraform/`) — EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, Athena, SNS; S3 remote backend with native S3 state locking (`use_lockfile`), no separate lock table.
@@ -124,7 +124,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 | Compute | AWS EC2 (RHEL 10) + systemd | Persistent poller process; systemd service provides 60s cadence without cron gaps or missed restarts |
 | IaC | Terraform >= 1.10.0 | Declarative infrastructure; S3 remote state with native locking (`use_lockfile`) enables safe collaboration and drift tracking |
 | Streaming | Amazon Kinesis Firehose | Managed delivery to S3 with built-in retry and Lambda transformation hook — no custom buffering logic needed |
-| State tracking | Amazon DynamoDB | Single-digit-millisecond cursor read/write; guarantees idempotent restarts at negligible cost |
+| State tracking | Amazon DynamoDB | Single-digit-millisecond cursor read/write at negligible cost; designed for idempotent restarts, though measured operation shows duplicate event matching independent of restarts (see Known Limitations) |
 | Storage | Amazon S3 (Hive-partitioned) | Cost-efficient durable storage; partition projection avoids costly `MSCK REPAIR TABLE` calls at query time |
 | Analytics | AWS Glue + Amazon Athena | Serverless SQL directly against the data lake; shared catalog reused by every downstream platform project |
 | Secrets | AWS Secrets Manager + SSM Parameter Store | Runtime secret injection; Okta token and domain never touch disk or source control |
@@ -168,7 +168,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 
 > **QSA Evidence Pointer:** Primary audit artifacts for this project:
 > - `org-siem-logs-<account-id>` S3 bucket, `source=okta-siem/` prefix — the durable, queryable event record itself
-> - DynamoDB cursor table — proof of continuous, gapless ingestion across restarts
+> - DynamoDB cursor table — designed to resume ingestion from a stored cursor across restarts; no gap has been measured or ruled out (see Known Limitations for a separate, measured duplicate-event-matching issue)
 > - CloudWatch heartbeat alarm history — evidence of pipeline availability monitoring per Req 10.5.2
 > - `docs/architecture.md` — full pipeline and component documentation
 
@@ -185,6 +185,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 | Single-region data lake | S3 bucket in `us-east-1` only | Cross-region replication for disaster recovery and data residency requirements |
 | Alarm coverage | Heartbeat alarm only — detects silence, not degraded/partial ingestion | Add a throughput-floor alarm (e.g., minimum expected events per hour) to catch partial failures |
 | Manual poller credential rotation | Okta API token rotated manually during development | Automated rotation via Secrets Manager rotation Lambda on a fixed schedule |
+| Cursor-driven duplicate event matching | The poller derives its next poll's `since` from the last event's `published` timestamp on Okta polling-mode requests. Okta documents polling-mode requests as filtered and ordered by internal persistence time, not `published` ([developer.okta.com/docs/reference/system-log-query/](https://developer.okta.com/docs/reference/system-log-query/)), so the same already-seen events keep matching on later polls. Measured 2026-10-16: 99.63% of local log lines are duplicates of 244 distinct events overall, and 99.89% are duplicates of just 24 distinct events over the last 3 days. Not yet fixed. | Change how the next `since` is derived — e.g. Okta's own continuation mechanism, or bounded requests with an explicit `until` — rather than reusing the last event's `published` value |
 | Terraform never applied to a live account | This Stage 1 repo's `terraform/` was scaffolded and only recently made independently applicable — it was not the source of the infrastructure this repo documents, which was deployed as part of Stage 2's shared account. Its backend now points at its own state path (`okta-siem/stage1/terraform.tfstate`), so applying it here would create a second, parallel copy of this stack rather than adopt the existing Stage 2 resources. This also means the backend's `use_lockfile` locking config is verified only via `terraform init`/`validate` against the real bucket (both succeeded, 2026-09-08) — it has never been exercised by a real `plan`/`apply` that would actually acquire and release a lock, unlike Stage 2's backend, which has | Run `terraform import` against the existing Stage 2 resources before ever running `apply` here, or treat this repo's Terraform as reference-only documentation of Stage 1's architecture |
 | Poller daemon lives outside this repo's version control | The `okta-poller.service`/`.timer` systemd units that actually run `scripts/poller.py` continuously were hand-installed directly on the host (`/etc/systemd/system/`) — not deployed via this repo's Ansible role (a `okta-poller.service.j2` template exists at `ansible/roles/okta-poller/templates/`, but it isn't what's currently running) or any CI pipeline. The live unit runs its own dedicated venv local to this repo, with the same hardening directives (`NoNewPrivileges`, `ProtectSystem=strict`, a scoped `ReadWritePaths`) the Ansible template also declares — but the two still don't match: the template's defaults (`app_dir: /opt/okta-poller`, `poller_user: ec2-user`) point at a different user and path layout than the live unit's, and the template's `WorkingDirectory` is the app root rather than the scripts subdirectory the live unit uses | Bring the systemd unit under the existing Ansible role so it's reproducible from source, and update the role's defaults to match the live host's actual user/path layout |
 
@@ -194,7 +195,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 
 Stage 1 produces the raw, structured Okta event stream that every downstream AI-security capability in this platform depends on. In a future iteration, this foundation enables:
 - **Stage 2's Bedrock triage** — an EventBridge + Lambda + Bedrock pipeline that classified authentication failures against events this pipeline ingests; per Stage 2's own current status, its live pipeline is stopped and its data is a static historical snapshot
-- **Behavioral baselining** — the durable, gapless event history this pipeline guarantees (via DynamoDB cursor state) is exactly what a per-identity authentication baseline model needs for reliable training data
+- **Behavioral baselining** — a durable event history this pipeline is designed to guarantee (via DynamoDB cursor state) would be useful training data for a per-identity authentication baseline model; gaplessness hasn't been measured, and measured operation shows heavy duplicate event matching (see Known Limitations)
 - **Cross-project correlation** — because this stage establishes the shared Glue catalog (`okta_siem_db`), every subsequent project (P4, GRC P2) can join against Okta events without re-building ingestion infrastructure
 
 *Platform trajectory: GRC Engineering → Cloud Security Engineering → AI Security Engineering*

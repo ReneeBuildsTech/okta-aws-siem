@@ -37,7 +37,7 @@ Agent is not installed on the current host, so only the first step is live today
 ### Poller (scripts/poller.py)
 - Fetches Okta API token from Secrets Manager at startup
 - Reads Okta domain from SSM Parameter Store
-- Persists poll cursor in DynamoDB — survives restarts without re-processing
+- Persists poll cursor in DynamoDB — designed to survive restarts without re-processing; measured operation shows the same events matched repeatedly regardless of restarts, not yet fixed (see README's Known Limitations)
 - Handles Okta pagination and rate limiting (429 + Retry-After)
 - Retries transient failures with exponential backoff via tenacity
 
