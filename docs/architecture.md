@@ -5,7 +5,7 @@
 [Okta Identity Engine]
 │ (HTTPS GET /api/v1/logs)
 ▼
-[RHEL 10 EC2 Poller Engine]
+[RHEL 10 Poller Engine (non-EC2 host)]
 │ (Stateful DynamoDB Cursor Sync / 60s Interval)
 ▼
 [Local Secure Disk Storage] (/opt/okta-poller/logs/okta-events.log)
@@ -42,9 +42,9 @@ Agent is not installed on the current host, so only the first step is live today
 - Retries transient failures with exponential backoff via tenacity
 
 ### Infrastructure (terraform/)
-- EC2 t3.micro — RHEL 10, IMDSv2 enforced, encrypted gp3 root volume
+- EC2 t3.micro — RHEL 10, IMDSv2 enforced, encrypted gp3 root volume — declared in Terraform, never applied; the poller actually runs on a non-EC2 host (see README's Known Limitations)
 - IAM role + instance profile — least privilege, scoped to required resources
-- Kinesis Firehose — 1MB / 60s buffer, Lambda transformation enabled
+- Kinesis Firehose — 1MB / 60s buffer, Lambda transformation declared in this repo's Terraform, not deployed: as of 2026-10-16 the account has no transform Lambda and Firehose processing is disabled (see Stage 2's Known Limitations); this repo's Terraform has never been applied
 - Lambda — Python 3.12, unwraps CloudWatch Logs subscription filter envelope
 - Glue Catalog — partition projection enabled, no crawler required
 - CloudWatch Alarm — fires SNS alert if no logs written in 15 minutes

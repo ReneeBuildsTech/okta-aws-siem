@@ -12,7 +12,7 @@ This document maps the compliance controls actually implemented in Stage 1 of th
 | Req 1.3 | Network access to and from the CDE is restricted | Poller EC2 security group restricts egress to HTTPS (443) and DNS (53) only; ingress locked to `allowed_ssh_cidr` |
 | Req 1.3.1 | Inbound traffic to the CDE is restricted | SSH ingress scoped to a single admin CIDR block via `variables.tf`'s `allowed_ssh_cidr` |
 | Req 8.6.3 | Passwords/passphrases for application and system accounts are protected against misuse | Okta API token stored in Secrets Manager, never on disk or in source control; `terraform.tfvars`/`inventory.ini` gitignored, only sanitized `.example` templates committed |
-| Req 10.2.1 | Audit logs capture all access to system components | Okta System Log events streamed via Kinesis Firehose into S3, queryable via Glue/Athena |
+| Req 10.2.1 | Audit logs capture all access to system components | Okta System Log events reach S3 via Kinesis Firehose, queryable via Glue/Athena — that Firehose feed came from a separate hand-deployed process on Stage 2's EC2 instance, not this repo's own poller, through 2026-10-16, when its timer was paused as a precaution (see README's Known Limitations) |
 | Req 10.5 | Audit log history is retained and available for analysis | `org-siem-logs` S3 bucket with lifecycle policy; queryable indefinitely via Athena, not just for a CloudWatch retention window |
 | Req 10.5.2 | Failures of critical security control systems are detected and alerted | CloudWatch heartbeat alarm (`poller_silence`) fires on 15-minute ingestion silence, published to SNS |
 | Req 12.3.3 | All cryptographic keys and certificates are documented and in use | Self-signed TLS not applicable here (this is an AWS-to-Okta HTTPS client, not a TLS listener) — all API communication (Okta System Log API, AWS service APIs) is TLS 1.2+ by default via the AWS SDK and Python `requests`/`tenacity` |
@@ -33,7 +33,7 @@ This document maps the compliance controls actually implemented in Stage 1 of th
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
 | AC-6 | Least Privilege | Three distinct IAM roles (`okta_poller`, `firehose`, `firehose_transform_lambda`), each scoped only to the actions that specific component needs — the poller role cannot invoke Lambda or write to Glue, for example |
-| AU-2 | Event Logging | Every Okta System Log event is captured via `scripts/poller.py`'s poll loop and written durably to `org-siem-logs` via Firehose |
+| AU-2 | Event Logging | Every Okta System Log event is captured via `scripts/poller.py`'s poll loop and written to a local log file; delivery to `org-siem-logs` via Firehose is handled by a separate process on Stage 2's EC2 instance, not by this poller (see README's Known Limitations) |
 | AU-5 | Response to Audit Logging Process Failures | CloudWatch heartbeat alarm + SNS email alert on ingestion silence — the pipeline stopping is itself a detected, alerted condition |
 | SC-7 | Boundary Protection | S3 bucket public access blocks (`block_public_acls`, `restrict_public_buckets`) on both the data lake and Athena results buckets |
 | SC-28 | Protection of Information at Rest | S3 server-side encryption on `org_siem_logs`; Terraform state encrypted (AES256, S3 backend with DynamoDB locking) |
