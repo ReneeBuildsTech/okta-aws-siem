@@ -90,4 +90,4 @@ See [docs/architecture.md](docs/architecture.md) and the README's "Detection bou
 
 ---
 
-*All controls implemented and verified on RHEL 10, Python 3.11+, and AWS (us-east-1).*
+*All controls implemented and verified on RHEL 10, Python 3.12, and AWS (us-east-1).*

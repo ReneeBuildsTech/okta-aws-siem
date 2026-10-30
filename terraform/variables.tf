@@ -38,6 +38,11 @@ variable "key_name" {
 variable "allowed_ssh_cidr" {
   description = "CIDR block allowed to SSH into the poller instance. Use your IP/32."
   type        = string
+
+  validation {
+    condition     = can(cidrhost(var.allowed_ssh_cidr, 0)) && can(regex("/32$", var.allowed_ssh_cidr))
+    error_message = "allowed_ssh_cidr must be a single IPv4 address in /32 form, for example 203.0.113.10/32."
+  }
 }
 
 variable "vpc_id" {

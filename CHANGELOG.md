@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - Regulatory Framework Alignment matrix to main README mapping architecture to NIST SP 800-53 r5, PCI DSS v4.0, and SOC 2 TSC.
 
 ### Changed
+- `allowed_ssh_cidr` now has a validation block: it must be a single IPv4 address in /32 form, and a wider CIDR fails at plan time.
 - Terraform state backend moved from S3 + DynamoDB locking to native S3 locking (`use_lockfile`), and the DynamoDB lock table dropped (d4997ca). The 1.0.0 entries below that mention DynamoDB locking describe the original release, not the current backend.
 
 ### Fixed

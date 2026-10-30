@@ -35,7 +35,7 @@ This is the ingestion substrate the rest of the platform depends on. Stage 2's B
 
 **Detection boundary:** Stage 1 is intentionally passive — it collects, transports, and durably stores Okta events, and alerts if that collection stops. It does not evaluate event content for threats; there is no real-time classification or alerting on individual authentication failures at this stage. That evaluation layer is Stage 2.
 
-**Out of scope:** Real-time authentication failure alerting and AI-assisted threat triage (Stage 2), IAM policy risk scoring (iam-auditor-ai), configuration drift detection (grc-compliance-monitor), and identity certification (GRC P1). Stage 1's sole responsibility is getting Okta event data into a durable, queryable state reliably.
+**Out of scope:** Real-time authentication failure alerting and AI-assisted threat triage (Stage 2), IAM policy risk scoring (iam-auditor-ai), configuration drift detection (grc-compliance-monitor), and identity certification (grc-access-ai). Stage 1's sole responsibility is getting Okta event data into a durable, queryable state reliably.
 
 ---
 
@@ -111,7 +111,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 - **S3 data lake** (`org-siem-logs-<account-id>`, shared) — Hive-partitioned storage (`source=okta/year=/month=/day=/`); the durable, queryable record every downstream project reads from.
 - **Terraform infrastructure** (`terraform/`) — declares EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, Athena, SNS, but has never been applied to a live account (see Known Limitations); S3 remote backend with native S3 state locking (`use_lockfile`), no separate lock table.
 - **Ansible provisioning role** (`ansible/`) — idempotent EC2 provisioning and deployment; systemd service installation with auto-restart on failure.
-- **CloudWatch heartbeat alarm** — designed to fire via SNS if no ingestion activity is detected for 15 minutes. It watches a custom `PollerHeartbeat` metric that a log metric filter derives from the `/okta/siem` log group; `scripts/poller.py` has no CloudWatch client and nothing currently ships its log file to that group, so today there's no data path driving it — converting pipeline silence into an alertable event is the design intent, not yet a live behavior.
+- **CloudWatch heartbeat alarm** — designed to fire via SNS if no ingestion activity is detected for 15 minutes. It watches a custom `PollerHeartbeat` metric that a log metric filter derives from the `/okta/siem` log group; `scripts/poller.py` has no CloudWatch client, and per docs/architecture.md the CloudWatch Agent is not installed, so today there's no data path driving it — converting pipeline silence into an alertable event is the design intent, not yet a live behavior.
 - **Glue Catalog + Athena** (`okta_siem_db`) — schema definition over the S3 data lake; the same catalog Stage 2, iam-auditor-ai, and grc-compliance-monitor all query against for cross-project correlation.
 
 ---

@@ -1,5 +1,5 @@
 # ============================================================
-# main.tf  —  Stage 2 AWS Resource Definitions
+# main.tf  —  okta-aws-siem (Stage 1) AWS Resource Definitions
 #
 # Resource build order (Terraform resolves deps automatically):
 #  1.  Data sources        — account ID, default VPC/subnets
