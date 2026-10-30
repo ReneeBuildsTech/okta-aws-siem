@@ -1,8 +1,8 @@
-# P3 — Okta AWS SIEM: Ingestion Foundation (Stage 1)
+# Okta AWS SIEM: Ingestion Foundation (Stage 1)
 
 > **Portfolio context:** This project is part of the [ReneeBuilds Identity & Compliance Platform](https://reneebuilds.com).
-> Previous: [P2 — PAM Simulation](https://github.com/ReneeBuildsTech/pam-sim) · Next: [P3 Stage 2 — Threat Detection & Automated Response](https://github.com/ReneeBuildsTech/okta-aws-siem-stage2)
-> Stage 1 builds the passive ingestion pipeline — Okta event polling, durable state tracking, and a queryable S3 data lake — that Stage 2 turns into an active, AI-enriched detection system. This repo is the upstream foundation for Stage 2, P4, and GRC P2, all of which read from the data lake established here.
+> Previous: [pam-sim](https://github.com/ReneeBuildsTech/pam-sim) · Next: [okta-aws-siem-stage2](https://github.com/ReneeBuildsTech/okta-aws-siem-stage2)
+> Stage 1 builds the passive ingestion pipeline — Okta event polling, durable state tracking, and a queryable S3 data lake — that Stage 2 turns into an active, AI-enriched detection system. This repo is the upstream foundation for Stage 2, iam-auditor-ai, and grc-compliance-monitor, all of which read from the data lake established here.
 
 ---
 
@@ -10,7 +10,7 @@
 
 Threat detection is only as good as the data feeding it — and getting that data reliably out of a SaaS identity provider and into a queryable, durable store is a non-trivial pipeline in its own right. Stage 1 solves that problem: a systemd-managed poller (`scripts/poller.py`, running on a non-EC2 host) pulls the Okta System Log API on a 60-second cadence and tracks cursor state in DynamoDB, designed to resume from where it left off after a restart (measured operation shows the same events being re-matched on nearly every cycle, not just across restarts — see Known Limitations; fix pending). This poller writes only to a local log file and has never had a Firehose client; whatever has been reaching Kinesis Firehose and the shared S3 data lake is a separate, undocumented process on Stage 2's EC2 instance, outside either repo's version control (see Known Limitations). A CloudWatch heartbeat alarm is designed to make pipeline silence an alertable condition, but nothing currently publishes the metric it watches (see Known Limitations).
 
-This is the ingestion substrate the rest of the platform depends on. Stage 2's Bedrock-enriched alerting, P4's cross-project Athena correlation, and GRC P2's compliance-finding joins all read from the S3 data lake and Glue catalog established here.
+This is the ingestion substrate the rest of the platform depends on. Stage 2's Bedrock-enriched alerting, iam-auditor-ai's cross-project Athena correlation, and grc-compliance-monitor's compliance-finding joins all read from the S3 data lake and Glue catalog established here.
 
 **Key capabilities:**
 - **Continuous Okta event polling** — a persistent systemd service runs `poller.py`, polling every 60 seconds; auto-restart on failure
@@ -35,7 +35,7 @@ This is the ingestion substrate the rest of the platform depends on. Stage 2's B
 
 **Detection boundary:** Stage 1 is intentionally passive — it collects, transports, and durably stores Okta events, and alerts if that collection stops. It does not evaluate event content for threats; there is no real-time classification or alerting on individual authentication failures at this stage. That evaluation layer is Stage 2.
 
-**Out of scope:** Real-time authentication failure alerting and AI-assisted threat triage (Stage 2), IAM policy risk scoring (P4), configuration drift detection (GRC P2), and identity certification (GRC P1). Stage 1's sole responsibility is getting Okta event data into a durable, queryable state reliably.
+**Out of scope:** Real-time authentication failure alerting and AI-assisted threat triage (Stage 2), IAM policy risk scoring (iam-auditor-ai), configuration drift detection (grc-compliance-monitor), and identity certification (GRC P1). Stage 1's sole responsibility is getting Okta event data into a durable, queryable state reliably.
 
 ---
 
@@ -48,7 +48,7 @@ This is the ingestion substrate the rest of the platform depends on. Stage 2's B
 | Identity provider | Okta developer tenant | Okta production org scoped to CDE workforce identities |
 | Event source | Okta System Log API — full event stream, polled every 60 seconds | Same API, at production tenant scale with higher poll frequency or webhook push |
 | Network boundary | Non-EC2 host (RHEL 10); the 443/53 egress restriction is declared for the unapplied EC2 target's security group and is not verified on this host | VPC-isolated EC2 or Fargate task with PrivateLink to Okta endpoint |
-| IAM boundary | Poller role scoped to specific ARN prefixes — Secrets Manager, S3, DynamoDB, CloudWatch | Production least-privilege role with permission boundary |
+| IAM boundary | Poller role scoped to specific ARN prefixes — Secrets Manager, SSM, DynamoDB, CloudWatch Logs, SNS (no S3 access) | Production least-privilege role with permission boundary |
 | Data lake | Shared `org-siem-logs-<account-id>` S3 bucket — Hive-partitioned, encrypted at rest | Dedicated SIEM bucket with S3 Object Lock + cross-region replication |
 | State backend | S3 with native S3 locking (`use_lockfile`) — AES256 encrypted Terraform state | Same pattern, scaled — this is already the production-equivalent approach |
 
@@ -86,13 +86,13 @@ aws dynamodb get-item --table-name okta-siem-cursor --key '{"poller_id":{"S":"<p
                                                         │
                                                         ├──► [Glue Data Catalog: okta_siem_db]
                                                         │
-                                                        └──► [Athena Workgroup] ──► (consumed by Stage 2, P4, GRC P2)
+                                                        └──► [Athena Workgroup] ──► (consumed by Stage 2, iam-auditor-ai, grc-compliance-monitor)
 
-[CloudWatch Heartbeat Alarm] ──(15-min silence threshold)──► [SNS: pipeline-down-alert]
+[CloudWatch Heartbeat Alarm] ──(15-min silence threshold)──► [SNS: okta-siem-alerts]
 
 Cross-project consumers of this data lake (established here, extended downstream):
   Stage 2  ──► Bedrock triage against this stream (Stage 2's pipeline was live through 2026-10-16; its poller timer was paused that day as a precaution — see Stage 2's README)
-  P4       ──► iam_audit_logs (Glue) — joined against okta_siem_logs via Athena
+  iam-auditor-ai ──► iam_audit_logs (Glue) — joined against okta_siem_logs via Athena
 ```
 
 **Status note (as currently deployed):** the CloudWatch Unified Agent is not installed on
@@ -111,8 +111,8 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 - **S3 data lake** (`org-siem-logs-<account-id>`, shared) — Hive-partitioned storage (`source=okta/year=/month=/day=/`); the durable, queryable record every downstream project reads from.
 - **Terraform infrastructure** (`terraform/`) — declares EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, Athena, SNS, but has never been applied to a live account (see Known Limitations); S3 remote backend with native S3 state locking (`use_lockfile`), no separate lock table.
 - **Ansible provisioning role** (`ansible/`) — idempotent EC2 provisioning and deployment; systemd service installation with auto-restart on failure.
-- **CloudWatch heartbeat alarm** — designed to fire via SNS if no ingestion activity is detected for 15 minutes. It watches a custom `PollerHeartbeat` metric that `scripts/poller.py` doesn't currently publish (the script has no CloudWatch client), so today there's no data path driving it — converting pipeline silence into an alertable event is the design intent, not yet a live behavior.
-- **Glue Catalog + Athena** (`okta_siem_db`) — schema definition over the S3 data lake; the same catalog Stage 2, P4, and GRC P2 all query against for cross-project correlation.
+- **CloudWatch heartbeat alarm** — designed to fire via SNS if no ingestion activity is detected for 15 minutes. It watches a custom `PollerHeartbeat` metric that a log metric filter derives from the `/okta/siem` log group; `scripts/poller.py` has no CloudWatch client and nothing currently ships its log file to that group, so today there's no data path driving it — converting pipeline silence into an alertable event is the design intent, not yet a live behavior.
+- **Glue Catalog + Athena** (`okta_siem_db`) — schema definition over the S3 data lake; the same catalog Stage 2, iam-auditor-ai, and grc-compliance-monitor all query against for cross-project correlation.
 
 ---
 
@@ -143,7 +143,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 | SSRF mitigation | IMDSv2 enforced — `http_tokens = required` | `terraform/main.tf` | NIST SC-39 |
 | Egress restriction | Security group limits outbound to HTTPS (443) and DNS (53) only | `terraform/main.tf` | PCI DSS Req 1.3 |
 | SSH access control | Ingress locked to admin CIDR via `allowed_ssh_cidr` variable | `terraform/variables.tf` | PCI DSS Req 1.3.1 |
-| Public access prevention | `block_public_acls`, `restrict_public_buckets`, and versioning declared in this repo's Terraform for all buckets — but the live `org-siem-logs` bucket is owned by Stage 2's applied infrastructure (see Known Limitations), so these settings aren't verified against the bucket actually in use | `terraform/main.tf` | PCI DSS Req 1.3 / NIST SC-7 |
+| Public access prevention | `block_public_acls` and `restrict_public_buckets` declared in this repo's Terraform for both buckets, and versioning for the data lake bucket only — but the live `org-siem-logs` bucket is owned by Stage 2's applied infrastructure (see Known Limitations), so these settings aren't verified against the bucket actually in use | `terraform/main.tf` | PCI DSS Req 1.3 / NIST SC-7 |
 | Encryption at rest | Terraform state (AES256, S3 backend); EC2 root volume (gp3, AES256) | `terraform/backend.tf` | NIST SC-28 |
 | Least-privilege IAM | Poller role scoped to specific ARN prefixes, no wildcards. One exception elsewhere in the stack: the Firehose-transform Lambda's execution role grants its own CloudWatch Logs actions across the whole account (`arn:aws:logs:<region>:<account-id>:*`) rather than scoping to just its own log group | `terraform/main.tf`, `terraform/lambda.tf` | NIST AC-6 |
 | Secrets isolation | Okta API token in Secrets Manager; domain in SSM Parameter Store | `scripts/poller.py` | PCI DSS Req 8.6.3 / NIST IA-5 |
@@ -156,12 +156,12 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 
 | Framework | Control ID | Control Name | Implementation |
 |---|---|---|---|
-| **PCI DSS v4.0** | Req 10.5.1 | Audit log retention | S3 Glacier IR lifecycle policy on the data lake — the 7-year expiry is declared and enabled; the 90-day Glacier IR transition is declared but inactive, as of 2026-10-16, because objects are under S3's 128 KB default transition minimum (same shared bucket; see Stage 2's Known Limitations) |
+| **PCI DSS v4.0** | Req 10.5.1 | Audit log retention | S3 Glacier IR lifecycle policy on the data lake — per the shared bucket's live policy, the 7-year expiry is enabled and the 90-day Glacier IR transition is inactive, as of 2026-10-16, because objects are under S3's 128 KB default transition minimum (see Stage 2's Known Limitations); this repo's `terraform/` declares no lifecycle configuration |
 | | Req 10.5.2 | Audit log availability monitoring | CloudWatch heartbeat alarm detects ingestion pipeline failure |
 | | Req 1.3 | Network segmentation | Security group egress restricted to 443/53; public S3 access blocked |
 | | Req 8.6.3 | Credential protection | Okta API token in Secrets Manager; never in source control or environment variables |
 | **NIST SP 800-53 r5** | AU-9 | Protection of Audit Information | S3 bucket policy + encryption at rest protects collected event data |
-| | AU-11 | Audit Record Retention | S3 lifecycle policy manages retention window |
+| | AU-11 | Audit Record Retention | S3 lifecycle policy on the shared bucket manages retention window (not declared in this repo's Terraform) |
 | | SC-8 | Transmission Confidentiality | HTTPS-only polling to Okta; TLS enforced throughout the pipeline |
 | | SC-28 | Protection of Information at Rest | AES256 encryption on S3 data lake and Terraform state |
 | | SC-39 | Process Isolation | IMDSv2 enforcement mitigates SSRF-based credential theft from instance metadata |
@@ -196,7 +196,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 Stage 1 produces the raw, structured Okta event stream that every downstream AI-security capability in this platform depends on. In a future iteration, this foundation enables:
 - **Stage 2's Bedrock triage** — an EventBridge + Lambda + Bedrock pipeline designed to classify authentication failures against events this pipeline ingests; it can't receive Okta events as configured and has only run on synthetic events. Stage 2's ingestion side was live through 2026-10-16, when its poller timer was paused as a precaution
 - **Behavioral baselining** — a durable event history this pipeline is designed to guarantee (via DynamoDB cursor state) would be useful training data for a per-identity authentication baseline model; gaplessness hasn't been measured, and measured operation shows heavy duplicate event matching (see Known Limitations)
-- **Cross-project correlation** — because this stage establishes the shared Glue catalog (`okta_siem_db`), every subsequent project (P4, GRC P2) can join against Okta events without re-building ingestion infrastructure
+- **Cross-project correlation** — because this stage establishes the shared Glue catalog (`okta_siem_db`), every subsequent project (iam-auditor-ai, grc-compliance-monitor) can join against Okta events without re-building ingestion infrastructure
 
 *Platform trajectory: GRC Engineering → Cloud Security Engineering → AI Security Engineering*
 
@@ -221,11 +221,17 @@ cd okta-aws-siem
 
 # 2. Copy and populate Terraform vars
 cp terraform/terraform.tfvars.example terraform/terraform.tfvars
-# Required vars: aws_region, allowed_ssh_cidr, key_name, okta_domain (via SSM), okta_secret_arn
+# Required vars (no default): okta_secret_arn, okta_domain (written to SSM), alert_email, ami_id, key_name, allowed_ssh_cidr
+# Optional: aws_region, instance_type, vpc_id, subnet_id, poller_silence_threshold_minutes
+cp terraform/backend.hcl.example terraform/backend.hcl
+# Set bucket in backend.hcl to your own state bucket
+
+# Build the Firehose transform Lambda package (terraform plan fails without it)
+./terraform/lambda/build.sh
 
 # 3. Initialize and apply infrastructure
 cd terraform
-terraform init
+terraform init -backend-config=backend.hcl
 terraform plan
 terraform apply
 
@@ -273,9 +279,9 @@ aws athena start-query-execution \
   --result-configuration OutputLocation=s3://okta-siem-athena-results-<account-id>/
 
 # Verify the CloudWatch heartbeat alarm is in OK state (not ALARM/silent) —
-# note it watches a custom metric the poller doesn't currently publish, see
+# note its metric comes from a log group nothing currently feeds, see
 # the CloudWatch heartbeat alarm bullet under Component Breakdown
-aws cloudwatch describe-alarms --alarm-names okta-siem-heartbeat --query "MetricAlarms[0].StateValue"
+aws cloudwatch describe-alarms --alarm-names okta-poller-silence --query "MetricAlarms[0].StateValue"
 ```
 
 ---
@@ -339,9 +345,9 @@ okta-aws-siem/
 
 | Project | Repo | Relationship |
 |---|---|---|
-| P3 Stage 2 — Threat Detection & Automated Response | [ReneeBuildsTech/okta-aws-siem-stage2](https://github.com/ReneeBuildsTech/okta-aws-siem-stage2) | Downstream — built an EventBridge + Bedrock triage path against the event stream this stage ingests; it can't receive Okta events as configured and has only run on synthetic events. Stage 2's ingestion side was live through 2026-10-16, when its poller timer was paused as a precaution |
-| P4 — IAM Auditor AI | [ReneeBuildsTech/iam-auditor-ai](https://github.com/ReneeBuildsTech/iam-auditor-ai) | Downstream consumer — joins `iam_audit_logs` against `okta_siem_logs` via the Athena catalog established here |
-| GRC P2 — Compliance Monitor | [ReneeBuildsTech/grc-compliance-monitor](https://github.com/ReneeBuildsTech/grc-compliance-monitor) | Independent project on the same shared AWS account — no verified Athena join against `okta_siem_logs` exists today |
+| okta-aws-siem-stage2 | [ReneeBuildsTech/okta-aws-siem-stage2](https://github.com/ReneeBuildsTech/okta-aws-siem-stage2) | Downstream — built an EventBridge + Bedrock triage path against the event stream this stage ingests; it can't receive Okta events as configured and has only run on synthetic events. Stage 2's ingestion side was live through 2026-10-16, when its poller timer was paused as a precaution |
+| iam-auditor-ai | [ReneeBuildsTech/iam-auditor-ai](https://github.com/ReneeBuildsTech/iam-auditor-ai) | Downstream consumer — joins `iam_audit_logs` against `okta_siem_logs` via the Athena catalog established here |
+| grc-compliance-monitor | [ReneeBuildsTech/grc-compliance-monitor](https://github.com/ReneeBuildsTech/grc-compliance-monitor) | Independent project on the same shared AWS account — no verified Athena join against `okta_siem_logs` exists today |
 
 - **Author:** [ReneeBuilds.com](https://reneebuilds.com)
 - **License:** [MIT](LICENSE)

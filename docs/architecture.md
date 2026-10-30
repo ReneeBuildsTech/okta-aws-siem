@@ -39,7 +39,7 @@ Agent is not installed on the current host, so only the first step is live today
 - Reads Okta domain from SSM Parameter Store
 - Persists poll cursor in DynamoDB — designed to survive restarts without re-processing; measured operation shows the same events matched repeatedly regardless of restarts, not yet fixed (see README's Known Limitations)
 - Handles Okta pagination and rate limiting (429 + Retry-After)
-- Retries transient failures with exponential backoff via tenacity
+- Retries transient Secrets Manager and SSM failures with exponential backoff via tenacity; Okta HTTP errors are logged and retried on the next 60s cycle
 
 ### Infrastructure (terraform/)
 - EC2 t3.micro — RHEL 10, IMDSv2 enforced, encrypted gp3 root volume — declared in Terraform, never applied; the poller actually runs on a non-EC2 host (see README's Known Limitations)
@@ -58,7 +58,7 @@ Agent is not installed on the current host, so only the first step is live today
 ## Security Controls
 - Secrets Manager — no hardcoded credentials anywhere
 - IMDSv2 enforced — prevents SSRF attacks against instance metadata
-- Security group — SSH ingress restricted to admin CIDR; HTTPS egress only
-- S3 — public access blocked, AES256 encryption, versioning enabled
+- Security group — SSH ingress restricted to admin CIDR; egress limited to HTTPS (443) and DNS (53)
+- S3 — public access blocked, AES256 encryption; versioning enabled on the data lake bucket
 - Terraform state — encrypted at rest, native S3 locking (`use_lockfile`) prevents concurrent applies — no separate DynamoDB lock table
 

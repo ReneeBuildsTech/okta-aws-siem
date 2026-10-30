@@ -7,6 +7,9 @@ All notable changes to this project will be documented in this file.
 ### Added
 - Regulatory Framework Alignment matrix to main README mapping architecture to NIST SP 800-53 r5, PCI DSS v4.0, and SOC 2 TSC.
 
+### Changed
+- Terraform state backend moved from S3 + DynamoDB locking to native S3 locking (`use_lockfile`), and the DynamoDB lock table dropped (d4997ca). The 1.0.0 entries below that mention DynamoDB locking describe the original release, not the current backend.
+
 ### Fixed
 - Doc-only accuracy pass across README.md, docs/architecture.md, and COMPLIANCE.md: corrected the data-path diagrams (the poller was shown calling Firehose directly; it doesn't), the IAM least-privilege claim (re-derived the actual wildcard exception from all Terraform policies), the Known Limitations poller entry (stale venv-path claim), Stage 2 status references, the Terraform version prerequisite, the Verification section's commands, and the Repository Structure tree.
 
