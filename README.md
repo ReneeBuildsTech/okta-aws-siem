@@ -10,7 +10,7 @@
 
 Threat detection is only as good as the data feeding it — and getting that data reliably out of a SaaS identity provider and into a queryable, durable store is a non-trivial pipeline in its own right. Stage 1 solves that problem: a systemd-managed poller (`scripts/poller.py`, running on a non-EC2 host) pulls the Okta System Log API on a 60-second cadence and tracks cursor state in DynamoDB, designed to resume from where it left off after a restart (measured operation shows the same events being re-matched on nearly every cycle, not just across restarts — see Known Limitations; fix pending). This poller writes only to a local log file and has never had a Firehose client; whatever has been reaching Kinesis Firehose and the shared S3 data lake is a separate, undocumented process on Stage 2's EC2 instance, outside either repo's version control (see Known Limitations). A CloudWatch heartbeat alarm is designed to make pipeline silence an alertable condition, but nothing currently publishes the metric it watches (see Known Limitations).
 
-This is the ingestion substrate the rest of the platform depends on. Stage 2's Bedrock-enriched alerting, iam-auditor-ai's cross-project Athena correlation, and grc-compliance-monitor's compliance-finding joins all read from the S3 data lake and Glue catalog established here.
+This is the ingestion substrate the rest of the platform depends on. Stage 2's Bedrock-enriched alerting and iam-auditor-ai's cross-project Athena correlation are built against the S3 data lake and Glue catalog established here. grc-compliance-monitor shares the AWS account but has no verified Athena join against it today.
 
 **Key capabilities:**
 - **Continuous Okta event polling** — a persistent systemd service runs `poller.py`, polling every 60 seconds; auto-restart on failure
@@ -86,7 +86,7 @@ aws dynamodb get-item --table-name okta-siem-cursor --key '{"poller_id":{"S":"<p
                                                         │
                                                         ├──► [Glue Data Catalog: okta_siem_db]
                                                         │
-                                                        └──► [Athena Workgroup] ──► (consumed by Stage 2, iam-auditor-ai, grc-compliance-monitor)
+                                                        └──► [Athena Workgroup] ──► (consumed by Stage 2, iam-auditor-ai)
 
 [CloudWatch Heartbeat Alarm] ──(15-min silence threshold)──► [SNS: okta-siem-alerts]
 
@@ -112,7 +112,7 @@ Compliance controls: PCI DSS v4.0 Req 10.5 · Req 10.5.1 · NIST AU-9 · AU-11 �
 - **Terraform infrastructure** (`terraform/`) — declares EC2, IAM, S3, DynamoDB, CloudWatch, Firehose, Glue, Athena, SNS, but has never been applied to a live account (see Known Limitations); S3 remote backend with native S3 state locking (`use_lockfile`), no separate lock table.
 - **Ansible provisioning role** (`ansible/`) — idempotent EC2 provisioning and deployment; systemd service installation with auto-restart on failure.
 - **CloudWatch heartbeat alarm** — designed to fire via SNS if no ingestion activity is detected for 15 minutes. It watches a custom `PollerHeartbeat` metric that a log metric filter derives from the `/okta/siem` log group; `scripts/poller.py` has no CloudWatch client, and per docs/architecture.md the CloudWatch Agent is not installed, so today there's no data path driving it — converting pipeline silence into an alertable event is the design intent, not yet a live behavior.
-- **Glue Catalog + Athena** (`okta_siem_db`) — schema definition over the S3 data lake; the same catalog Stage 2, iam-auditor-ai, and grc-compliance-monitor all query against for cross-project correlation.
+- **Glue Catalog + Athena** (`okta_siem_db`) — schema definition over the S3 data lake; the same catalog Stage 2 and iam-auditor-ai are built to query for cross-project correlation. grc-compliance-monitor has no verified join against it today.
 
 ---
 
